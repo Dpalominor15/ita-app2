@@ -2,7 +2,7 @@
 
 Web app (PWA) para registrar, por participante, el **ITA°** de la piel (desde una foto de celular), el **fototipo Fitzpatrick** (por cuestionario) y la **escala Monk (MST)**, como variables para modelos de ML sobre señales PPG.
 
-**Versión 1.2.0.** Tarjeta de 3 zonas (blanco, gris 18 %, negro) con verificación, ajuste por canal, incertidumbre del ITA, ID automático y nivel con el sensor de orientación. Ver [Cambios en 1.2.0](#cambios-en-120).
+**Versión 1.3.0.** Fototipo con 2 preguntas ancladas (quemadura y bronceado). **1.2.0:** Tarjeta de 3 zonas (blanco, gris 18 %, negro) con verificación, ajuste por canal, incertidumbre del ITA, ID automático y nivel con el sensor de orientación. Ver [Cambios en 1.2.0](#cambios-en-120).
 
 ## Por qué el tono de piel importa para este PPG (rojo e infrarrojo)
 
@@ -60,16 +60,18 @@ Sin HTTPS (por ejemplo abriendo el archivo directamente) solo funciona el botón
    | Marrón | −30–10 |
    | Oscura | < −30 |
 
-**Cuestionario Fitzpatrick:** es la versión puntuada de 10 preguntas (0–40 puntos), en tres partes: rasgos heredados (1–4), reacción al sol (5–8) y hábitos de exposición (9–10). El CSV guarda cada respuesta (`fitz_q1`…`fitz_q10`), así que puedes recalcular con otra versión.
+**Fototipo (Fitzpatrick), versión FB2-v1 (desde 1.3.0).** El cuestionario puntuado de 10 preguntas se retiró: mezclaba rasgos heredados (ojos, cabello, pecas), reacción al sol y hábitos recientes, y daba resultados distintos para la misma persona en días seguidos. El fototipo se define por la respuesta de la piel al sol, así que ahora se pregunta solo eso, con una situación concreta que el operador lee tal cual:
 
-| Puntaje | Tipo |
-|---|---|
-| 0–6 | I |
-| 7–13 | II |
-| 14–20 | III |
-| 21–27 | IV |
-| 28–34 | V |
-| ≥ 35 | VI |
+> Piense en la primera vez que toma sol fuerte después de varios meses sin sol (por ejemplo, el primer día de playa del verano): unos 30 a 45 minutos cerca del mediodía y sin bloqueador.
+
+1. **Quemadura:** ¿su piel se quema? Seis opciones, cada una es un tipo: siempre, a veces con ampollas (I) · casi siempre (II) · a veces un poco (III) · rara vez (IV) · casi nunca (V) · nunca (VI) · No sé.
+2. **Bronceado una semana después:** nada, solo se pela (I) · muy poco (II) · poco a poco, parejo (III) · bien y con facilidad (IV) · mucho y rápido (V) · piel muy oscura natural que casi no cambia (VI) · No sé.
+
+**Regla del estudio:** el tipo es el de la quemadura; el bronceado comprueba la coherencia (`fitz_flag = discordante` si difieren 2 tipos o más). Sin dato de quemadura se usa el bronceado (`sin_quemadura`); sin ninguno, el tipo queda vacío (`sin_dato`). No hay puntaje sumado.
+
+Dos preguntas más **no cambian el tipo** y se guardan como covariables del ITA: sol en el antebrazo más de 1 h seguida en las últimas 4 semanas (`sun_4w`) y crema, bloqueador, maquillaje o autobronceador hoy en el antebrazo (`product_forearm`).
+
+Esta redacción es propia del estudio y no es un instrumento validado: hay que declararlo como limitación. Su repetibilidad se mide con las repeticiones `-R2`, `-R3` (concordancia exacta de `fitz_type` en `analisis/repetibilidad.py`).
 
 **Escala Monk:** 10 tonos (Google, CC-BY 4.0). Los colores en pantalla varían entre celulares; para el estudio conviene usar la tarjeta MST impresa.
 
@@ -93,7 +95,9 @@ Sin HTTPS (por ejemplo abriendo el archivo directamente) solo funciona el botón
 | capture_source | `camara_web` (cámara en vivo) o `app_camara` (app nativa) |
 | cam_locked, cam_* | Estado y valores de la cámara, cuando el navegador los informa |
 | quality_flags | Alertas de calidad, separadas por `;` |
-| fitz_q1 … fitz_q10, fitz_score, fitz_type, fitz_type_num | Respuestas (0–4), puntaje 0–40 y tipo (romano y número) |
+| fitz_version, fitz_burn, fitz_tan | Versión del cuestionario y tipo según quemadura y según bronceado (1–6; vacío = No sé) |
+| fitz_type, fitz_type_num, fitz_rule, fitz_flag | Fototipo (romano y número), pregunta que lo definió y aviso (`discordante`, `sin_quemadura`, `sin_dato`) |
+| sun_4w, product_forearm | Covariables: sol reciente en el antebrazo y producto aplicado hoy |
 | monk_mst | Escala Monk, 1–10 |
 | colorimeter_instrument, colorimeter_L/a/b, colorimeter_ITA | Lectura del colorímetro (solo en la submuestra de validación) |
 | notes, user_agent, app_version | Notas y trazabilidad |
@@ -185,3 +189,8 @@ Si más adelante se consigue un colorímetro, los campos de “Validación con c
 - **Corregido:** `gray_lin_b` exportaba el b\* en lugar del azul lineal.
 - Script `analisis/repetibilidad.py`.
 - **Columnas:** `wb_gains_rgb` se reemplaza por `card_fit`; los CSV de 1.1.0 y 1.2.0 no se deben mezclar sin revisar.
+
+## Cambios en 1.3.0
+
+- Fototipo FB2-v1: 2 preguntas ancladas (quemadura y bronceado), sin puntaje; covariables `sun_4w` y `product_forearm`.
+- **Columnas:** `fitz_q1…fitz_q10` y `fitz_score` se reemplazan por `fitz_version`, `fitz_burn`, `fitz_tan`, `fitz_rule`, `fitz_flag`, `sun_4w`, `product_forearm`.

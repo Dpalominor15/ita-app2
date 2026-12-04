@@ -203,8 +203,8 @@ input[type=range]{width:100%}
 
 <!-- FITZPATRICK + MONK -->
 <section class="view" id="v-fitz">
-  <h2>Cuestionario Fitzpatrick</h2>
-  <p class="small muted">Léelo al participante. Toca una respuesta por pregunta.</p>
+  <h2>Fototipo (Fitzpatrick)</h2>
+  <p class="small muted">Lee cada pregunta <b>tal como está escrita</b>, sin explicarla con otras palabras. Si la persona duda o no lo ha vivido, marca <b>No sé</b>: es mejor un dato faltante que uno adivinado.</p>
   <div id="fitz-qs"></div>
   <div class="q">
     <h4>Escala Monk (MST) · la evalúa el operador</h4>
@@ -300,7 +300,7 @@ input[type=range]{width:100%}
 (() => {
 'use strict';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const K_REC = 'itaapp.records.v1';
 const K_SES = 'itaapp.sessions.v1';
 const K_CFG = 'itaapp.config.v1';
@@ -534,24 +534,36 @@ function cardFit(ctx, W, H, m, flags){
 }
 const fitStr = c => c && c.k ? c.k.map(v => v.toFixed(3)).join('/') + '|' + c.o.map(v => v.toFixed(4)).join('/') : '';
 
-/* ---------- cuestionario Fitzpatrick (puntuado, 0–40) ---------- */
+/* ---------- fototipo: 2 preguntas ancladas (quemadura y bronceado) + 2 covariables ----------
+   El fototipo de Fitzpatrick se define por la respuesta de la piel al sol (quemadura y bronceado).
+   Cada opción corresponde a un tipo (I–VI); no hay puntaje sumado. Regla del estudio: manda la
+   quemadura; el bronceado comprueba la coherencia (diferencia ≥ 2 tipos → 'discordante'). */
+const FITZ_VERSION = 'FB2-v1';
+const SCENARIO = 'Piense en la primera vez que toma sol fuerte después de varios meses sin sol (por ejemplo, el primer día de playa del verano): unos 30 a 45 minutos cerca del mediodía y sin bloqueador.';
 const FITZ = [
-  {q:'Color de ojos', o:['Azul claro, gris claro o verde claro','Azul, gris o verde','Avellana o marrón claro','Marrón oscuro','Negro parduzco']},
-  {q:'Color natural del cabello', o:['Pelirrojo','Rubio','Castaño claro o rubio oscuro','Castaño oscuro','Negro']},
-  {q:'Color de la piel en zonas no expuestas al sol', o:['Rojiza','Muy pálida','Pálida con tono beige','Morena clara','Morena oscura']},
-  {q:'Pecas en zonas no expuestas al sol', o:['Muchas','Varias','Pocas','Ocasionales','Ninguna']},
-  {q:'¿Qué le pasa si se queda demasiado tiempo al sol?', o:['Enrojecimiento doloroso, ampollas y descamación','Ampollas seguidas de descamación','Se quema a veces, con algo de descamación','Rara vez se quema','Nunca se ha quemado']},
-  {q:'¿Cuánto se broncea?', o:['Nada o casi nada','Bronceado ligero','Bronceado moderado','Se broncea con mucha facilidad','La piel se oscurece mucho y rápido']},
-  {q:'¿Se broncea pocas horas después de exponerse al sol?', o:['Nunca','Rara vez','A veces','A menudo','Siempre']},
-  {q:'¿Cómo reacciona su cara al sol?', o:['Muy sensible','Sensible','Normal','Muy resistente','Nunca ha tenido problemas']},
-  {q:'¿Cuándo expuso su cuerpo al sol (o a cama o crema bronceadora) por última vez?', o:['Hace más de 3 meses','Hace 2–3 meses','Hace 1–2 meses','Hace menos de 1 mes','Hace menos de 2 semanas']},
-  {q:'¿Con qué frecuencia expone su cara al sol?', o:['Nunca','Casi nunca','A veces','A menudo','Siempre']}
+  {key:'burn', part:'Fototipo', q:'En esa situación, ¿su piel se quema? (se pone roja y al día siguiente le arde o le duele)', help: SCENARIO, o:[
+    [1,'Siempre se quema mucho, a veces con ampollas'],
+    [2,'Casi siempre se quema'],
+    [3,'A veces se quema un poco'],
+    [4,'Rara vez se quema'],
+    [5,'Casi nunca se quema'],
+    [6,'Nunca se ha quemado'],
+    [null,'No sé / nunca me he expuesto así']]},
+  {key:'tan', part:'Fototipo', q:'Una semana después de esa exposición, ¿cuánto se ha oscurecido (bronceado) su piel?', help: SCENARIO, o:[
+    [1,'Nada: solo se enrojece y se pela'],
+    [2,'Muy poco'],
+    [3,'Se broncea poco a poco, de forma pareja'],
+    [4,'Se broncea bien y con facilidad'],
+    [5,'Se oscurece mucho y rápido'],
+    [6,'Mi piel es muy oscura de forma natural; el sol casi no la cambia'],
+    [null,'No sé']]},
+  {key:'sun4w', part:'Covariables', q:'En las últimas 4 semanas, ¿su antebrazo estuvo al sol más de 1 hora seguida en algún día? (playa, piscina, deporte o trabajo al aire libre)', help: 'Sirve para saber si el antebrazo puede estar bronceado hoy. No cambia el fototipo.', o:[
+    ['si','Sí'], ['no','No'], ['no_recuerda','No recuerda']]},
+  {key:'product', part:'Covariables', q:'Hoy, ¿tiene en el antebrazo crema, bloqueador, maquillaje o autobronceador?', help: 'Si responde Sí, limpia la zona con agua y espera a que seque antes de la foto.', o:[
+    ['si','Sí'], ['no','No']]}
 ];
+const PARTS = { 'Fototipo': 'Fototipo · definen el tipo', 'Covariables': 'Exposición y productos · no cambian el tipo' };
 const ROMAN = ['I','II','III','IV','V','VI'];
-function fitzType(score){
-  if (score <= 6) return 1; if (score <= 13) return 2; if (score <= 20) return 3;
-  if (score <= 27) return 4; if (score <= 34) return 5; return 6;
-}
 // Monk Skin Tone Scale (Google, CC-BY 4.0) — valores de referencia sRGB
 const MST = ['#f6ede4','#f3e7db','#f7ead0','#eadaba','#d7bd96','#a07e56','#825c43','#604134','#3a312a','#292420'];
 
@@ -650,7 +662,7 @@ $('#btn-new').onclick = () => {
   }
   purpose = 'participant';
   cur = { uid: Date.now().toString(36) + Math.random().toString(36).slice(2,6), participant_id: '', timestamp: '',
-          fitz: Array(FITZ.length).fill(null), monk: null, shots: [], notes: '', colo: { inst: cfg.instrument, L: '', a: '', b: '' } };
+          fitz: {}, monk: null, shots: [], notes: '', colo: { inst: cfg.instrument, L: '', a: '', b: '' } };
   $('#p-id').value = nextId();
   $('#p-ids').innerHTML = [...new Set(records.map(r => baseId(r.participant_id)))].map(v => `<option value="${esc(v)}">`).join('');
   show('id');
@@ -727,22 +739,25 @@ $('#p-id').addEventListener('keydown', e => { if (e.key === 'Enter') $('#p-next'
 
 /* ---------- Fitzpatrick + Monk ---------- */
 function renderFitz(){
-  $('#fitz-qs').innerHTML = FITZ.map((f, qi) => `
-    <div class="q"><h4>${qi+1}. ${esc(f.q)}</h4><div class="opts">
-      ${f.o.map((o, v) => `<button type="button" class="opt${cur.fitz[qi] === v ? ' sel' : ''}" data-q="${qi}" data-v="${v}">${esc(o)}</button>`).join('')}
-    </div></div>`).join('');
+  let part = '';
+  $('#fitz-qs').innerHTML = FITZ.map((f, qi) => {
+    const hdr = f.part !== part ? `<h3>${esc(PARTS[(part = f.part)])}</h3>` : '';
+    return hdr + `
+    <div class="q"><h4>${qi+1}. ${esc(f.q)}</h4><p class="small muted" style="margin:-4px 0 8px">${esc(f.help)}</p><div class="opts">
+      ${f.o.map((o, v) => `<button type="button" class="opt${cur.fitz[f.key] === v ? ' sel' : ''}" data-q="${f.key}" data-v="${v}">${esc(o[1])}</button>`).join('')}
+    </div></div>`;
+  }).join('');
   $('#mst').innerHTML = MST.map((hex, i) =>
     `<button type="button" data-m="${i+1}" class="${cur.monk === i+1 ? 'sel' : ''}" aria-label="Monk ${i+1}"><span class="sw" style="background:${hex}"></span>${i+1}</button>`).join('');
   updateFitzBar();
 }
 $('#fitz-qs').addEventListener('click', e => {
   const b = e.target.closest('.opt'); if (!b) return;
-  const qi = +b.dataset.q, v = +b.dataset.v;
-  cur.fitz[qi] = v;
+  cur.fitz[b.dataset.q] = +b.dataset.v;
   b.parentElement.querySelectorAll('.opt').forEach(x => x.classList.toggle('sel', x === b));
   updateFitzBar();
   const next = b.closest('.q').nextElementSibling;
-  if (next && cur.fitz[qi+1] == null) next.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (next) next.scrollIntoView({ behavior: 'smooth', block: 'center' });
 });
 $('#mst').addEventListener('click', e => {
   const b = e.target.closest('button[data-m]'); if (!b) return;
@@ -750,16 +765,23 @@ $('#mst').addEventListener('click', e => {
   $('#mst').querySelectorAll('button').forEach(x => x.classList.toggle('sel', x === b));
   updateFitzBar();
 });
+const fitzVal = k => { const i = cur.fitz[k]; return i == null ? undefined : FITZ.find(f => f.key === k).o[i][0]; };
 function fitzResult(){
-  const done = cur.fitz.filter(v => v != null).length;
-  const score = cur.fitz.reduce((s, v) => s + (v || 0), 0);
-  return { done, score, type: done === FITZ.length ? fitzType(score) : null };
+  const done = FITZ.filter(f => cur.fitz[f.key] != null).length;
+  const b = fitzVal('burn'), t = fitzVal('tan');
+  let type = null, rule = '', flag = '';
+  if (b){ type = b; rule = 'quemadura'; if (t && Math.abs(b - t) >= 2) flag = 'discordante'; }
+  else if (t){ type = t; rule = 'bronceado'; flag = 'sin_quemadura'; }
+  else if (b === null && t === null) flag = 'sin_dato';
+  return { done, complete: done === FITZ.length, burn: b, tan: t, type, rule, flag };
 }
 function updateFitzBar(){
   const r = fitzResult();
   $('#fitz-progress').textContent = `${r.done}/${FITZ.length} respondidas · Monk ${cur.monk ? 'MST ' + cur.monk : 'pendiente'}`;
-  $('#fitz-live').textContent = r.type ? `Puntaje ${r.score} → Tipo ${ROMAN[r.type-1]}` : '';
-  $('#fitz-next').disabled = !(r.type && cur.monk);
+  $('#fitz-live').textContent = !r.complete ? ''
+    : (r.type ? `Tipo ${ROMAN[r.type-1]} (por ${r.rule})` : 'Fototipo sin dato')
+      + (r.flag === 'discordante' ? ' · quemadura y bronceado no coinciden: vuelve a leer las dos preguntas' : '');
+  $('#fitz-next').disabled = !(r.complete && cur.monk);
 }
 $('#fitz-next').onclick = () => { purpose = 'participant'; show('cam'); };
 
@@ -1185,7 +1207,9 @@ function buildRecord(){
     cam_wb_mode: c0.whiteBalanceMode, cam_color_temp: c0.colorTemperature,
     image_size: S[0] ? `${S[0].W}x${S[0].H}` : '',
     quality_flags: [...flags].join(';'),
-    fitz_score: fz.score, fitz_type: fz.type ? ROMAN[fz.type-1] : '', fitz_type_num: fz.type,
+    fitz_version: FITZ_VERSION, fitz_burn: fz.burn, fitz_tan: fz.tan,
+    fitz_type: fz.type ? ROMAN[fz.type-1] : '', fitz_type_num: fz.type, fitz_rule: fz.rule, fitz_flag: fz.flag,
+    sun_4w: fitzVal('sun4w'), product_forearm: fitzVal('product'),
     monk_mst: cur.monk,
     colorimeter_instrument: co.complete ? cur.colo.inst.trim() : '',
     colorimeter_L: co.complete ? co.L : null, colorimeter_a: co.complete ? co.a : null, colorimeter_b: co.complete ? co.b : null,
@@ -1194,7 +1218,6 @@ function buildRecord(){
     user_agent: navigator.userAgent,
     app_version: APP_VERSION
   };
-  cur.fitz.forEach((v, i) => rec['fitz_q' + (i+1)] = v);
   return rec;
 }
 function renderColo(){
@@ -1217,7 +1240,7 @@ function renderSummary(){
     <p class="muted small">${esc(r.participant_id)} · ${esc(r.timestamp.replace('T',' ').slice(0,16))} · sesión ${esc(r.session_id || '—')}</p>
     <div class="stats">
       <div class="stat"><b>${fmt(r.ITA_mean)}°</b><span>ITA medio${r.ITA_sd != null ? ' ± ' + fmt(r.ITA_sd) : ''} · ${esc(r.ITA_category_es)}</span></div>
-      <div class="stat"><b>Tipo ${esc(r.fitz_type)}</b><span>Fitzpatrick · puntaje ${r.fitz_score}/40</span></div>
+      <div class="stat"><b>Tipo ${esc(r.fitz_type)}</b><span>Fitzpatrick${r.fitz_rule ? ' · por ' + esc(r.fitz_rule) : ' · sin dato'}${r.fitz_flag === 'discordante' ? ' · discordante' : ''}</span></div>
       <div class="stat"><b>MST ${esc(r.monk_mst)}</b><span>Escala Monk</span></div>
     </div>
     <p class="small" style="margin-top:10px">L* ${fmt(r.L_mean)} · a* ${fmt(r.a_mean)} · b* ${fmt(r.b_mean)} · ${r.n_photos} foto(s): ${esc(r.ITA_per_photo.replace(/;/g, ' · '))}</p>
@@ -1251,8 +1274,7 @@ const CSV_COLS = ['participant_id','session_id','timestamp','photo_time_first','
   'L_mean','a_mean','b_mean','ITA_mean','ITA_sd','ITA_u_prop','ITA_sens','ITA_per_photo','ITA_category','ITA_category_es','ITA_uncorrected_mean',
   'gray_card_used','card_fit','card_ratio_rel_max','card_dE_max','tilt_deg_max','capture_source','cam_locked','cam_exposure_mode','cam_exposure_time','cam_iso',
   'cam_wb_mode','cam_color_temp','image_size','quality_flags',
-  'fitz_q1','fitz_q2','fitz_q3','fitz_q4','fitz_q5','fitz_q6','fitz_q7','fitz_q8','fitz_q9','fitz_q10',
-  'fitz_score','fitz_type','fitz_type_num','monk_mst',
+  'fitz_version','fitz_burn','fitz_tan','fitz_type','fitz_type_num','fitz_rule','fitz_flag','sun_4w','product_forearm','monk_mst',
   'colorimeter_instrument','colorimeter_L','colorimeter_a','colorimeter_b','colorimeter_ITA',
   'notes','user_agent','app_version'];
 const SES_COLS = ['session_id','timestamp','date','operator','device_label','capture_source','cam_locked','cam_exposure_mode',
@@ -1288,7 +1310,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stopC
 if ('serviceWorker' in navigator && window.isSecureContext){ navigator.serviceWorker.register('sw.js').catch(() => {}); }
 
 // Ganchos para pruebas
-window.__ita = { linToLab, itaDeg, itaCat, itaSens, itaUnc, nextId, analyze, fitzType, LIN, cfg: () => cfg, sessions: () => sessions, records: () => records };
+window.__ita = { linToLab, itaDeg, itaCat, itaSens, itaUnc, nextId, analyze, fitzResult: () => fitzResult(), LIN, cfg: () => cfg, sessions: () => sessions, records: () => records };
 
 show('home');
 })();
