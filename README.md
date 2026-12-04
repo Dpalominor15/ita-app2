@@ -2,6 +2,12 @@
 
 Web app (PWA) para registrar, por participante, el **ITA°** de la piel (desde una foto de celular), el **fototipo Fitzpatrick** (por cuestionario) y la **escala Monk (MST)**, como variables para modelos de ML sobre señales PPG.
 
+**Versión 1.2.0.** Tarjeta de 3 zonas (blanco, gris 18 %, negro) con verificación, ajuste por canal, incertidumbre del ITA, ID automático y nivel con el sensor de orientación. Ver [Cambios en 1.2.0](#cambios-en-120).
+
+## Por qué el tono de piel importa para este PPG (rojo e infrarrojo)
+
+El sensor del estudio usa solo **rojo (~660 nm) e infrarrojo (~880–940 nm)**; no hay canal verde. La frecuencia cardíaca se obtiene del canal infrarrojo y la SpO₂ de la razón de razones (AC/DC del rojo entre AC/DC del infrarrojo). La melanina absorbe bastante más en rojo que en infrarrojo, así que baja la componente pulsátil del rojo y desplaza esa razón; en el infrarrojo el efecto es menor. Por eso el ITA° se registra como covariable continua y para estratificar la muestra.
+
 Todo funciona dentro del celular: sin servidor, sin cuenta y sin internet después de la primera carga. Los datos se guardan en el navegador y salen en dos CSV: participantes y sesiones.
 
 ## Publicarla (la cámara necesita HTTPS)
@@ -19,29 +25,31 @@ Sin HTTPS (por ejemplo abriendo el archivo directamente) solo funciona el botón
 
 1. **Calibración de sesión.** La app la exige antes del primer participante de cada día. Se repite con “Recalibrar” si cambia la luz.
    - Monta el celular en el soporte y pulsa **Fijar cámara**.
-   - Fotografía la tarjeta gris (y, si lo activaste en Configuración, el objeto de referencia).
-   - La primera sesión de cada celular es la **sesión base**; las siguientes se comparan con ella para detectar deriva.
-2. **ID del participante.** La fecha y la hora se guardan solas.
+   - Fotografía la tarjeta de 3 zonas, cada zona en su círculo (BLANCO, GRIS, NEGRO), y si lo activaste el objeto de referencia.
+   - La primera sesión de cada celular y fuente de captura es la **sesión base**.
+2. **ID del participante.** La app propone el siguiente ID libre (`P-001`, `P-002`…). Para repetir a la misma persona se escribe su ID y se guarda como `P-001-R2`, `P-001-R3`…
 3. **Cuestionario Fitzpatrick** (10 preguntas) y **escala Monk**, que evalúa el operador **antes** de ver el ITA.
-4. **Tres fotos del antebrazo**, con la tarjeta gris obligatoria en cada una.
+4. **Tres fotos del antebrazo**, con la tarjeta de 3 zonas obligatoria en cada una. Solo se puede disparar con el nivel en verde.
 5. **Resumen**, con campos opcionales para la lectura del colorímetro. Al guardar pasa al siguiente participante.
 
 ## Protocolo de captura
 
 1. **Sin flash.** Iluminación del laboratorio constante, sin luz solar directa ni sombras.
 2. **Sitio:** cara dorsal del antebrazo distal, centrado entre radio y cúbito, 3 traveses de dedo proximal a la articulación de la muñeca (el mismo punto del sensor PPG). Mide **antes** de colocar el sensor, porque la presión deja marca.
-3. Celular en un soporte fijo, paralelo a la piel.
-4. **Tarjeta gris 18 %** en el mismo plano que la piel, dentro del círculo amarillo. Es obligatoria.
+3. Celular en un soporte fijo, paralelo a la piel. Con el celular ya montado, pulsa **Activar nivel** y, si el soporte no queda horizontal, **Poner nivel en cero**. La captura exige inclinación ≤ 3° respecto a ese cero y 1 s sin movimiento. El sensor mide el celular, no el brazo: el antebrazo debe apoyarse en una superficie horizontal.
+4. **Tarjeta de 3 zonas** (blanco, gris 18 %, negro) en el mismo plano que la piel, cada zona en su círculo. Es obligatoria. Escribe en Configuración la reflectancia de cada zona según la ficha del fabricante.
 5. Dentro del círculo verde no debe haber vello denso, venas visibles, lunares ni tatuajes. Toca la imagen para mover el círculo.
 
 ## Cálculo
 
 1. Los píxeles dentro del círculo se pasan de sRGB a RGB lineal.
 2. Se calcula una media robusta: se descarta el 10 % más oscuro y el 10 % más brillante (vello, poros y brillos).
-3. **Corrección con tarjeta gris:** cada canal se escala para que la tarjeta valga 0,18 (corrección diagonal von Kries). Esto corrige el balance de blancos y la exposición.
-4. RGB lineal → XYZ → CIE L\*a\*b\* (D65).
-5. `ITA° = arctan((L* − 50) / b*) × 180 / π`.
-6. Categorías (Chardon 1991; Del Bino 2006):
+3. **Verificación de la tarjeta:** el cociente Q = (Y_blanco − Y_negro)/(Y_gris − Y_negro) no depende de la exposición. Se compara con el nominal (ρ_b − ρ_n)/(ρ_g − ρ_n); si difiere más de la tolerancia (25 % por defecto) la foto se bloquea. Una hoja blanca, la piel u otro objeto en el círculo gris no pasa.
+4. **Corrección con la tarjeta:** por cada canal c se ajusta por mínimos cuadrados y_c = k_c·ρ + o_c con las 3 zonas (k_c: exposición y balance de blancos; o_c: luz parásita y nivel de negro), y la reflectancia de la piel es ρ̂_c = (y_c − o_c)/k_c. Con zonas neutras una matriz 3×3 no es identificable; este ajuste afín es lo máximo que permite una tarjeta de 3 grises. El error residual (ΔE máximo de las zonas corregidas frente a su gris nominal) se guarda en `card_dE_max`.
+5. RGB lineal (reflectancia) → XYZ → CIE L\*a\*b\* (D65).
+6. `ITA° = arctan((L* − 50) / b*) × 180 / π`.
+7. **Incertidumbre (método delta):** con r = √((L\*−50)² + b\*²), la sensibilidad es |∂ITA/∂(L\*, b\*)| = (180/π)/r grados por unidad (`ITA_sens`). La dispersión entre fotos de L\* y b\*, con su covarianza, se propaga al ITA: σ²_ITA = (180/π)²·(g_L²σ_L² + g_b²σ_b² + 2g_Lg_b·cov), con g_L = b\*/r² y g_b = −(L\*−50)/r² (`ITA_u_prop`). Si la sensibilidad supera 5°/unidad se marca `ita_sensible`.
+8. Categorías (Chardon 1991; Del Bino 2006):
 
    | Categoría | ITA° |
    |---|---|
@@ -78,7 +86,10 @@ Sin HTTPS (por ejemplo abriendo el archivo directamente) solo funciona el botón
 | ITA_mean, ITA_sd, ITA_per_photo | ITA° promedio, desviación estándar y valor de cada foto |
 | ITA_category / ITA_category_es | Categoría ITA (código en inglés / texto en español) |
 | ITA_uncorrected_mean | ITA sin corrección de la tarjeta (para control) |
-| gray_card_used, wb_gains_rgb | Uso de la tarjeta y ganancias R/G/B aplicadas |
+| ITA_u_prop, ITA_sens | Incertidumbre del ITA propagada desde L\* y b\* (°) y sensibilidad (° por unidad) |
+| gray_card_used, card_fit | Uso de la tarjeta y ajuste por foto `k_r/k_g/k_b\|o_r/o_g/o_b` |
+| card_ratio_rel_max, card_dE_max | Mayor desvío relativo del cociente de la tarjeta y mayor error residual (ΔE) |
+| tilt_deg_max | Mayor inclinación del celular al disparar (°), si hay sensor |
 | capture_source | `camara_web` (cámara en vivo) o `app_camara` (app nativa) |
 | cam_locked, cam_* | Estado y valores de la cámara, cuando el navegador los informa |
 | quality_flags | Alertas de calidad, separadas por `;` |
@@ -93,12 +104,13 @@ Sin HTTPS (por ejemplo abriendo el archivo directamente) solo funciona el botón
 |---|---|
 | session_id, timestamp, date, operator, device_label | Identificación |
 | cam_* | Valores de la cámara al calibrar |
-| gray_lin_r/g/b, gray_raw_L/a/b | Tarjeta gris sin corregir: mide la exposición y el balance de blancos del día |
+| gray_lin_r/g/b, gray_raw_L/a/b | Zona gris sin corregir: RGB lineal y L\*a\*b\* (exposición y balance del día) |
+| card_ratio_rel, card_dE_max, card_fit, tilt_deg | Verificación y ajuste de la tarjeta, e inclinación |
 | ref_used, ref_L/a/b, ref_ITA | Objeto de referencia, corregido con la tarjeta (si se usa) |
 | baseline_session_id | Sesión base del mismo celular |
 | gray_dL_vs_baseline | Cambio de L\* de la tarjeta respecto a la sesión base |
 | ref_dE_vs_baseline, ref_dITA_vs_baseline | Cambio de la referencia respecto a la sesión base |
-| quality_flags | `deriva_exposicion` si \|ΔL\*\| > 3; `deriva_referencia` si ΔE > 3 o \|ΔITA\| > 2°; `camara_sin_fijar` |
+| quality_flags | `deriva_exposicion` si \|ΔL\*\| > 3 con la cámara fijada (con exposición automática no aplica); `deriva_referencia` si ΔE > 3 o \|ΔITA\| > 2°; `camara_sin_fijar` |
 
 ## Alertas de calidad
 
@@ -106,9 +118,12 @@ Sin HTTPS (por ejemplo abriendo el archivo directamente) solo funciona el botón
 
 | Alerta | Significado |
 |---|---|
-| `tarjeta_oscura` | No se detectó la tarjeta gris o está muy oscura |
-| `tarjeta_saturada` | La tarjeta está sobreexpuesta |
-| `tarjeta_no_gris` | El círculo amarillo tiene croma > 20, así que no está sobre la tarjeta |
+| `tarjeta_oscura` | No se detectó la tarjeta o la zona gris está muy oscura |
+| `tarjeta_saturada` | La zona blanca o gris está sobreexpuesta |
+| `tarjeta_no_gris` | El círculo GRIS tiene croma > 20, así que no está sobre la zona gris |
+| `tarjeta_orden` | Las zonas no cumplen blanco > gris > negro |
+| `tarjeta_no_verificada` | El cociente blanco/gris no coincide con la tarjeta configurada |
+| `piel_fuera_de_rango` | La reflectancia corregida de la piel queda fuera de 0–1 (L\* > 100, por ejemplo) |
 | `roi_pequena` | El círculo de piel tiene muy pocos píxeles |
 
 **Fuertes** (se pide confirmar):
@@ -125,24 +140,31 @@ Sin HTTPS (por ejemplo abriendo el archivo directamente) solo funciona el botón
 |---|---|
 | `piel_no_uniforme` | La desviación estándar de L\* en la piel es mayor que 5 |
 | `tarjeta_no_uniforme` | Sombra o reflejo sobre la tarjeta |
-| `tarjeta_dudosa` | Croma de la tarjeta entre 12 y 20 |
-| `correccion_extrema` | Alguna ganancia de color es mayor que 5 o menor que 0,2 |
+| `tarjeta_dudosa` | Croma de la zona gris entre 12 y 20, o cociente con más de la mitad de la tolerancia |
+| `tarjeta_residuo_alto` | El ajuste de la tarjeta deja un error > 4 ΔE |
+| `ita_sensible` | Sensibilidad del ITA > 5° por unidad de L\* o b\* |
 | `variabilidad_alta` | La desviación estándar del ITA entre fotos es mayor que 3° |
 
-## Validación (recomendado para la publicación)
+## Repetibilidad (sin colorímetro)
 
-1. Mide una submuestra de unos 20 participantes, cubriendo todas las categorías ITA, también con un colorímetro en el mismo punto. Anótalo en “Validación con colorímetro”.
-2. Reporta la correlación (Pearson y Lin) y un gráfico de Bland-Altman entre `ITA_mean` y `colorimeter_ITA`.
-3. Si hay sesgo sistemático, ajusta una regresión lineal por canal (L\*, b\*) de la app contra el colorímetro y aplícala en el análisis.
-4. Usa el CSV de sesiones para demostrar estabilidad entre días.
+Sin instrumento de referencia no se puede afirmar exactitud absoluta; sí se puede medir la **precisión**:
+
+1. Dos personas del equipo se miden repetidas veces (al menos 5–6 por persona, en días distintos), con el mismo celular, soporte, luz y tarjeta. Cada repetición se guarda como `P-001-R2`, `P-001-R3`…
+2. `python analisis/repetibilidad.py ita_participantes_….csv ita_sesiones_….csv` calcula la desviación estándar intra-sujeto (Sw), el coeficiente de repetibilidad CR = 2,77·Sw (Bland y Altman 1996), la concordancia de Fitzpatrick y Monk entre repeticiones y los umbrales sugeridos para `variabilidad_alta` y para la tolerancia de la tarjeta. Con solo dos personas no se reporta ICC.
+3. El CSV de sesiones (`card_ratio_rel`, `card_dE_max`) muestra si la respuesta de la cámara es estable entre días.
+
+Si más adelante se consigue un colorímetro, los campos de “Validación con colorímetro” siguen disponibles (Lin y Bland-Altman entre `ITA_mean` y `colorimeter_ITA`).
 
 ## Limitaciones (para la sección de métodos)
 
 - El ITA de celular es **relativo al dispositivo**. Usa un solo celular para todo el estudio; la concordancia entre celulares distintos es baja (ICC ≈ 0,40, arXiv 2512.21988).
 - La imagen del navegador ya viene procesada por la cámara (no es RAW). Fijar la cámara y usar la tarjeta gris reducen esa variación, pero no la eliminan.
+- **Sin colorímetro**, la app reporta precisión (repetibilidad), no exactitud absoluta.
 - El ITA mide **color**; el Fitzpatrick mide **respuesta al sol**; la escala Monk es una **evaluación visual**. No son intercambiables: usa las tres como variables separadas.
 
 ## Referencias
+
+- Bland JM, Altman DG. Measurement error. *BMJ.* 1996;313:744.
 
 - Chardon A, Cretois I, Hourseau C. Skin colour typology and suntanning pathways. *Int J Cosmet Sci.* 1991;13:191–208.
 - Del Bino S, et al. Relationship between skin response to ultraviolet exposure and skin color type. *Pigment Cell Res.* 2006;19:606–614.
@@ -151,3 +173,15 @@ Sin HTTPS (por ejemplo abriendo el archivo directamente) solo funciona el botón
 - Monk E. Monk Skin Tone Scale. skintone.google (CC-BY 4.0).
 - Smartphone-based ITA (SITA): arXiv 2411.13832.
 - Color-clinical decoupling in smartphone dermatology: arXiv 2512.21988.
+
+## Cambios en 1.2.0
+
+- Tarjeta de 3 zonas obligatoria con verificación por cociente (una hoja blanca u otro objeto ya no pasa) y ajuste afín por canal.
+- Bloqueo de piel corregida fuera de rango (L\* > 100).
+- Incertidumbre del ITA (sensibilidad y método delta) en el CSV.
+- ID automático `P-NNN` y repeticiones `-R2`, `-R3`.
+- Nivel y quietud con el sensor de orientación; la inclinación queda en el CSV.
+- La sesión base es por celular y fuente de captura; `deriva_exposicion` solo con la cámara fijada.
+- **Corregido:** `gray_lin_b` exportaba el b\* en lugar del azul lineal.
+- Script `analisis/repetibilidad.py`.
+- **Columnas:** `wb_gains_rgb` se reemplaza por `card_fit`; los CSV de 1.1.0 y 1.2.0 no se deben mezclar sin revisar.

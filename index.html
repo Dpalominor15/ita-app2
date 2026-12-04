@@ -133,8 +133,8 @@ input[type=range]{width:100%}
       <li><b>Al inicio de cada día:</b> fija la cámara y toma la foto de calibración de sesión (tarjeta gris y, si la usas, el objeto de referencia).</li>
       <li><b>Sin flash.</b> Iluminación del laboratorio constante; sin luz solar directa ni sombras sobre el brazo.</li>
       <li>Antebrazo apoyado, <b>cara dorsal</b> hacia arriba. Punto: centrado entre radio y cúbito, <b>3 traveses de dedo</b> proximal a la articulación de la muñeca (mismo punto que el sensor PPG). Medir <b>antes</b> de colocar el sensor.</li>
-      <li>Celular paralelo a la piel, a distancia fija (usa un soporte o separador).</li>
-      <li>Tarjeta gris en el mismo plano que la piel, dentro del círculo amarillo. Es obligatoria: sin ella la foto no se acepta.</li>
+      <li>Celular en el soporte fijo, paralelo a la piel. La foto solo se toma con el nivel en verde (inclinación ≤ 3° y sin movimiento).</li>
+      <li>Tarjeta de 3 zonas (blanco, gris 18 %, negro) en el mismo plano que la piel, con cada zona en su círculo. Es obligatoria: sin ella la foto no se acepta. Una hoja blanca u otro objeto no pasa la verificación.</li>
       <li>Evita vello denso, venas visibles, lunares y tatuajes dentro del círculo verde (puedes moverlo tocando la imagen).</li>
       <li>Evalúa la escala Monk <b>antes</b> de ver el resultado del ITA.</li>
     </ol>
@@ -161,7 +161,15 @@ input[type=range]{width:100%}
     <div class="check"><input type="checkbox" id="c-lock"><label for="c-lock" style="margin:0">Reaplicar valores de cámara fijados al abrir la cámara</label></div>
     <label for="c-skinr">Tamaño del círculo de piel: <span id="c-skinr-v"></span></label>
     <input type="range" id="c-skinr" min="10" max="45" step="1">
-    <label for="c-grayr">Tamaño del círculo de tarjeta: <span id="c-grayr-v"></span></label>
+    <label>Reflectancia de la tarjeta (ficha del fabricante, 0–1)</label>
+    <div class="grid3">
+      <div><label for="c-rw">Blanco</label><input type="text" inputmode="decimal" id="c-rw" autocomplete="off"></div>
+      <div><label for="c-rg">Gris</label><input type="text" inputmode="decimal" id="c-rg" autocomplete="off"></div>
+      <div><label for="c-rk">Negro</label><input type="text" inputmode="decimal" id="c-rk" autocomplete="off"></div>
+    </div>
+    <label for="c-tol">Tolerancia del cociente blanco/gris (fracción)</label>
+    <input type="text" inputmode="decimal" id="c-tol" autocomplete="off">
+    <label for="c-grayr">Tamaño de los círculos de la tarjeta: <span id="c-grayr-v"></span></label>
     <input type="range" id="c-grayr" min="5" max="25" step="1">
     <p class="small muted">Valores de cámara fijados: <span id="c-camlock"></span></p>
     <button type="button" class="link" id="c-forget">Olvidar valores de cámara fijados</button>
@@ -183,8 +191,9 @@ input[type=range]{width:100%}
   <h2>Participante</h2>
   <div class="card">
     <label for="p-id">ID del participante</label>
-    <input type="text" id="p-id" placeholder="P-0001" autocomplete="off" autocapitalize="characters" spellcheck="false">
-    <p class="small muted">Usa el mismo ID en el archivo de la grabación PPG. La fecha y hora se guardan automáticamente.</p>
+    <input type="text" id="p-id" placeholder="P-001" list="p-ids" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <datalist id="p-ids"></datalist>
+    <p class="small muted">Se propone el siguiente ID libre. Para repetir a una persona, escribe su ID y se guardará como -R2, -R3… Usa el mismo ID en la grabación PPG.</p>
   </div>
   <div class="row">
     <button type="button" class="grow" id="p-cancel">Cancelar</button>
@@ -216,8 +225,10 @@ input[type=range]{width:100%}
   <div class="row" style="margin-bottom:8px">
     <b class="grow" id="cam-count"></b>
     <div class="seg" role="group" aria-label="Círculo que se mueve al tocar">
-      <button type="button" id="mv-skin" class="sel">Mover piel</button>
-      <button type="button" id="mv-gray">Mover tarjeta</button>
+      <button type="button" id="mv-skin" class="sel">Piel</button>
+      <button type="button" id="mv-gray">Gris</button>
+      <button type="button" id="mv-white">Blanco</button>
+      <button type="button" id="mv-black">Negro</button>
     </div>
   </div>
   <div class="alert info small" id="cam-instr" hidden></div>
@@ -228,6 +239,10 @@ input[type=range]{width:100%}
     <div class="msg" id="stage-msg" hidden></div>
   </div>
   <div id="cam-caps" class="small" style="margin:8px 0"></div>
+  <div class="row small" style="margin-bottom:8px">
+    <span class="grow" id="level"><span class="badge b-warn">Nivel inactivo</span></span>
+    <button type="button" class="link" id="btn-level">Activar nivel</button>
+  </div>
 
   <div id="cam-live-ctrls">
     <button type="button" class="primary block" id="btn-capture">Capturar</button>
@@ -285,7 +300,7 @@ input[type=range]{width:100%}
 (() => {
 'use strict';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const K_REC = 'itaapp.records.v1';
 const K_SES = 'itaapp.sessions.v1';
 const K_CFG = 'itaapp.config.v1';
@@ -301,7 +316,10 @@ const DEFAULTS = {
   site: 'Antebrazo distal, cara dorsal, entre radio y cúbito, 3 traveses de dedo proximal a la muñeca',
   photos: 3, useRef: false, reapplyLock: true,
   skinR: 0.22, grayR: 0.10,
-  skinPos: {x: 0.5, y: 0.5}, grayPos: {x: 0.5, y: 0.85},
+  skinPos: {x: 0.5, y: 0.5}, grayPos: {x: 0.5, y: 0.85}, whitePos: {x: 0.25, y: 0.85}, blackPos: {x: 0.75, y: 0.85},
+  // Reflectancia nominal de las 3 zonas de la tarjeta (reemplazar por la ficha del fabricante)
+  cardRho: {w: 0.90, g: 0.18, k: 0.03}, cardTol: 0.25,
+  levelRef: {b: 0, g: 0}, levelTol: 3,
   camLock: null, instrument: ''
 };
 let cfg = Object.assign({}, DEFAULTS, store.get(K_CFG, {}));
@@ -417,8 +435,13 @@ const FLAG_INFO = {
   tarjeta_saturada:     ['block','Tarjeta gris saturada'],
   tarjeta_oscura:       ['block','Tarjeta gris no detectada o muy oscura'],
   tarjeta_no_uniforme:  ['warn', 'Tarjeta gris con sombra o reflejo'],
-  tarjeta_no_gris:      ['block','El círculo amarillo no está sobre la tarjeta gris'],
-  tarjeta_dudosa:       ['warn', 'La tarjeta tiene tinte de color: revisa la luz o que el círculo esté sobre ella'],
+  tarjeta_no_gris:      ['block','El círculo GRIS no está sobre la zona gris de la tarjeta'],
+  tarjeta_dudosa:       ['warn', 'Tarjeta al límite (tinte de color o cociente blanco/gris cerca de la tolerancia)'],
+  tarjeta_orden:        ['block','Las zonas no están en orden blanco > gris > negro: revisa los tres círculos'],
+  tarjeta_no_verificada:['block','No es la tarjeta de 3 zonas configurada (cociente blanco/gris fuera de tolerancia)'],
+  tarjeta_residuo_alto: ['warn', 'El ajuste de la tarjeta deja un error > 4 ΔE en sus zonas'],
+  piel_fuera_de_rango:  ['block','La piel corregida queda fuera de 0–100 % de reflectancia: la tarjeta no corresponde'],
+  ita_sensible:         ['warn', 'ITA muy sensible (L* cerca de 50 y b* bajo): > 5° por unidad de error'],
   correccion_extrema:   ['warn', 'Corrección de color muy fuerte'],
   b_bajo_ita_inestable: ['bad',  'b* ≤ 1: ITA inestable'],
   variabilidad_alta:    ['warn', 'Las fotos difieren más de 3° de ITA'],
@@ -443,35 +466,73 @@ function analyze(canvas){
     if (sk.sdL > 5) flags.push('piel_no_uniforme');
   }
 
-  // Tarjeta gris 18 % (obligatoria)
-  let gains = [1, 1, 1], grayUsed = false, grayRaw = null;
-  const gs = sampleCircle(ctx, W, H, cfg.grayPos.x*W, cfg.grayPos.y*H, cfg.grayR*m);
-  const gray = robustMean(gs);
-  if (!gray || gray.kept < 50 || Math.min(gray.r, gray.g, gray.b) < 0.01){
-    flags.push('tarjeta_oscura');
-  } else {
-    grayRaw = Object.assign({ r: gray.r, g: gray.g, b: gray.b }, linToLab(gray.r, gray.g, gray.b));
-    if (gs.sat/gs.n > 0.005) flags.push('tarjeta_saturada');
-    if (gray.sdL > 4) flags.push('tarjeta_no_uniforme');
-    // Una tarjeta gris casi no tiene croma; la piel sí (a*, b* ≈ 10–25)
-    const chroma = Math.hypot(grayRaw.a, grayRaw.b);
-    if (chroma > 20) flags.push('tarjeta_no_gris');
-    else if (chroma > 12) flags.push('tarjeta_dudosa');
-    // Corrección diagonal (von Kries) en RGB lineal: la tarjeta pasa a ser gris neutro de reflectancia 0,18
-    gains = [0.18/gray.r, 0.18/gray.g, 0.18/gray.b];
-    if (gains.some(g => g > 5 || g < 0.2)) flags.push('correccion_extrema');
-    grayUsed = true;
-  }
-  if (!skinOk) return { ok: false, flags, grayRaw, gains, grayUsed, W, H };
+  // Tarjeta de 3 zonas (blanco, gris 18 %, negro), obligatoria
+  const card = cardFit(ctx, W, H, m, flags);
+  const grayRaw = card.grayRaw, grayUsed = card.ok;
+  if (!skinOk) return { ok: false, flags, grayRaw, grayUsed, card, W, H };
   const raw = linToLab(sk.r, sk.g, sk.b);
-  const lab = linToLab(sk.r*gains[0], sk.g*gains[1], sk.b*gains[2]);
+  if (!card.ok) return { ok: false, flags, grayRaw, grayUsed, card, W, H };
+  // Reflectancia estimada de la piel por canal: invertir y = k·ρ + o
+  const rho = [sk.r, sk.g, sk.b].map((v, c) => (v - card.o[c]) / card.k[c]);
+  if (rho.some(v => v <= 0 || v > 1)) flags.push('piel_fuera_de_rango');
+  const lab = linToLab(rho[0], rho[1], rho[2]);
   if (lab.b <= 1) flags.push('b_bajo_ita_inestable');
+  if (itaSens(lab.L, lab.b) > 5) flags.push('ita_sensible');
   return {
     ok: true, L: lab.L, a: lab.a, b: lab.b, ITA: itaDeg(lab.L, lab.b),
-    ITA_uncorrected: itaDeg(raw.L, raw.b), grayUsed, grayRaw, gains, flags,
+    ITA_uncorrected: itaDeg(raw.L, raw.b), grayUsed, grayRaw, card, flags,
     nPixels: skin.n, sdL: sk.sdL, W, H
   };
 }
+
+// Sensibilidad del ITA: |∂ITA/∂(L*,b*)| = (180/π)/√((L*−50)² + b*²), en grados por unidad de L* o b*
+const itaSens = (L, b) => 180 / Math.PI / Math.hypot(L - 50, b);
+
+// Ajuste por mínimos cuadrados, por canal, de y = k·ρ + o con las 3 zonas neutras.
+// Con zonas neutras una matriz 3×3 no es identificable: se ajustan ganancia (exposición y balance) y
+// desplazamiento (luz parásita y nivel de negro) de cada canal.
+function cardFit(ctx, W, H, m, flags){
+  const out = { ok: false, grayRaw: null };
+  const Z = {};
+  for (const [key, pos] of [['w', cfg.whitePos], ['g', cfg.grayPos], ['k', cfg.blackPos]]){
+    const s = sampleCircle(ctx, W, H, pos.x*W, pos.y*H, cfg.grayR*m);
+    Z[key] = { s, mu: robustMean(s) };
+  }
+  const g = Z.g.mu;
+  if (!g || g.kept < 50 || Math.min(g.r, g.g, g.b) < 0.01 || !Z.w.mu || !Z.k.mu){ flags.push('tarjeta_oscura'); return out; }
+  out.grayRaw = Object.assign({ lin: [g.r, g.g, g.b] }, linToLab(g.r, g.g, g.b));
+  if (Z.g.s.sat/Z.g.s.n > 0.005 || Z.w.s.sat/Z.w.s.n > 0.005) flags.push('tarjeta_saturada');
+  if (g.sdL > 4) flags.push('tarjeta_no_uniforme');
+  // Una zona gris casi no tiene croma; la piel sí (a*, b* ≈ 10–25)
+  const chroma = Math.hypot(out.grayRaw.a, out.grayRaw.b);
+  if (chroma > 20) flags.push('tarjeta_no_gris');
+  else if (chroma > 12) flags.push('tarjeta_dudosa');
+  const Y = mu => 0.2126729*mu.r + 0.7151522*mu.g + 0.0721750*mu.b;
+  const Yw = Y(Z.w.mu), Yg = Y(g), Yk = Y(Z.k.mu);
+  if (!(Yw > Yg && Yg > Yk)){ flags.push('tarjeta_orden'); return out; }
+  // Verificación independiente de la exposición: (Yw−Yk)/(Yg−Yk) medido vs nominal
+  const R = cfg.cardRho, q = (Yw - Yk)/(Yg - Yk), qn = (R.w - R.k)/(R.g - R.k);
+  out.ratioRel = q/qn - 1;
+  if (Math.abs(out.ratioRel) > cfg.cardTol){ flags.push('tarjeta_no_verificada'); return out; }
+  if (Math.abs(out.ratioRel) > cfg.cardTol/2) flags.push('tarjeta_dudosa');
+  const x = [R.w, R.g, R.k], xm = (x[0] + x[1] + x[2])/3, sxx = x.reduce((a, v) => a + (v - xm)**2, 0);
+  out.k = []; out.o = [];
+  for (const ch of ['r', 'g', 'b']){
+    const y = [Z.w.mu[ch], g[ch], Z.k.mu[ch]], ym = (y[0] + y[1] + y[2])/3;
+    const k = x.reduce((a, v, i) => a + (v - xm)*(y[i] - ym), 0) / sxx;
+    out.k.push(k); out.o.push(ym - k*xm);
+  }
+  if (out.k.some(k => !(k > 0))){ flags.push('tarjeta_orden'); return out; }
+  // Error residual: cada zona corregida contra su gris neutro nominal (ΔE76)
+  out.dEmax = Math.max(...[Z.w.mu, g, Z.k.mu].map((mu, i) => {
+    const c = ['r', 'g', 'b'].map((ch, j) => (mu[ch] - out.o[j]) / out.k[j]);
+    return dE76(linToLab(c[0], c[1], c[2]), linToLab(x[i], x[i], x[i]));
+  }));
+  if (out.dEmax > 4) flags.push('tarjeta_residuo_alto');
+  out.ok = true;
+  return out;
+}
+const fitStr = c => c && c.k ? c.k.map(v => v.toFixed(3)).join('/') + '|' + c.o.map(v => v.toFixed(4)).join('/') : '';
 
 /* ---------- cuestionario Fitzpatrick (puntuado, 0–40) ---------- */
 const FITZ = [
@@ -503,8 +564,8 @@ function activeSession(){
   }
   return null;
 }
-function baselineSession(){
-  return sessions.find(s => s.device_label === cfg.device) || null;
+function baselineSession(src){
+  return sessions.find(s => s.device_label === cfg.device && s.capture_source === src) || null;
 }
 function startCalibration(thenNew){
   afterCalib = !!thenNew;
@@ -590,7 +651,8 @@ $('#btn-new').onclick = () => {
   purpose = 'participant';
   cur = { uid: Date.now().toString(36) + Math.random().toString(36).slice(2,6), participant_id: '', timestamp: '',
           fitz: Array(FITZ.length).fill(null), monk: null, shots: [], notes: '', colo: { inst: cfg.instrument, L: '', a: '', b: '' } };
-  $('#p-id').value = '';
+  $('#p-id').value = nextId();
+  $('#p-ids').innerHTML = [...new Set(records.map(r => baseId(r.participant_id)))].map(v => `<option value="${esc(v)}">`).join('');
   show('id');
   setTimeout(() => $('#p-id').focus(), 50);
 };
@@ -608,12 +670,18 @@ function renderConfig(){
   $('#c-lock').checked = cfg.reapplyLock;
   $('#c-skinr').value = Math.round(cfg.skinR*100); $('#c-skinr-v').textContent = Math.round(cfg.skinR*100) + ' %';
   $('#c-grayr').value = Math.round(cfg.grayR*100); $('#c-grayr-v').textContent = Math.round(cfg.grayR*100) + ' %';
+  $('#c-rw').value = cfg.cardRho.w; $('#c-rg').value = cfg.cardRho.g; $('#c-rk').value = cfg.cardRho.k; $('#c-tol').value = cfg.cardTol;
   $('#c-camlock').textContent = cfg.camLock ? camLockText(cfg.camLock) : 'ninguno';
   $('#c-version').textContent = 'Versión ' + APP_VERSION;
 }
 $('#c-skinr').oninput = e => $('#c-skinr-v').textContent = e.target.value + ' %';
 $('#c-grayr').oninput = e => $('#c-grayr-v').textContent = e.target.value + ' %';
 $('#c-save').onclick = () => {
+  const rw = num($('#c-rw').value), rg = num($('#c-rg').value), rk = num($('#c-rk').value), tol = num($('#c-tol').value);
+  if (!(rw > rg && rg > rk && rk >= 0 && rw <= 1) || !(tol > 0 && tol < 1)){
+    alert('Reflectancias inválidas: deben cumplir 1 ≥ blanco > gris > negro ≥ 0, y la tolerancia estar entre 0 y 1.'); return;
+  }
+  cfg.cardRho = { w: rw, g: rg, k: rk }; cfg.cardTol = tol;
   cfg.operator = $('#c-operator').value.trim();
   cfg.device = $('#c-device').value.trim();
   cfg.site = $('#c-site').value.trim();
@@ -634,12 +702,22 @@ $('#c-wipe').onclick = () => {
 };
 
 /* ---------- participante ---------- */
+const baseId = id => String(id).replace(/-R\d+$/i, '');
+// Siguiente ID libre con el formato P-NNN, a partir de los registros guardados
+function nextId(){
+  let max = 0, w = 3;
+  records.forEach(r => { const m = /^P-(\d+)$/i.exec(baseId(r.participant_id)); if (m){ max = Math.max(max, +m[1]); w = Math.max(w, m[1].length); } });
+  return 'P-' + String(max + 1).padStart(w, '0');
+}
 $('#p-cancel').onclick = () => { cur = null; show('home'); };
 $('#p-next').onclick = () => {
-  const id = $('#p-id').value.trim();
+  let id = $('#p-id').value.trim().toUpperCase();
   if (!id){ alert('Escribe el ID del participante.'); return; }
-  if (records.some(r => r.participant_id.toLowerCase() === id.toLowerCase()) &&
-      !confirm(`Ya existe un registro con el ID ${id}. ¿Crear otro de todas formas?`)) return;
+  const base = baseId(id), prev = records.filter(r => baseId(r.participant_id).toUpperCase() === base).length;
+  if (prev){
+    if (!confirm(`${base} ya tiene ${prev} registro(s). ¿Es una medición repetida de la misma persona?\n\nSe guardará como ${base}-R${prev + 1}. Si es otra persona, cancela y usa ${nextId()}.`)) return;
+    id = `${base}-R${prev + 1}`;
+  }
   cur.participant_id = id;
   cur.timestamp = isoLocal(new Date());
   renderFitz();
@@ -706,7 +784,9 @@ function drawOverlay(){
   if (!W || !H){ overlay.innerHTML = ''; return; }
   const m = Math.min(W, H), sw = Math.max(2, m*0.009), fs = Math.max(14, m*0.065);
   const sx = cfg.skinPos.x*W, sy = cfg.skinPos.y*H, sr = cfg.skinR*m;
-  const gx = cfg.grayPos.x*W, gy = cfg.grayPos.y*H, gr = cfg.grayR*m;
+  const gr = cfg.grayR*m;
+  const zones = [['grayPos', 'GRIS', '#ffd400'], ['whitePos', 'BLANCO', '#ffffff'], ['blackPos', 'NEGRO', '#ff6ad5']]
+    .map(([k, t, c]) => ({ x: cfg[k].x*W, y: cfg[k].y*H, t, c }));
   const showSkin = purpose === 'participant' || cfg.useRef;
   const skinLbl = purpose === 'session' ? 'REFERENCIA' : 'PIEL';
   overlay.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -714,28 +794,28 @@ function drawOverlay(){
   overlay.innerHTML = `
     <defs><mask id="hole"><rect width="${W}" height="${H}" fill="#fff"/>
       ${showSkin ? `<circle cx="${sx}" cy="${sy}" r="${sr}" fill="#000"/>` : ''}
-      <circle cx="${gx}" cy="${gy}" r="${gr}" fill="#000"/>
+      ${zones.map(z => `<circle cx="${z.x}" cy="${z.y}" r="${gr}" fill="#000"/>`).join('')}
     </mask></defs>
     <rect width="${W}" height="${H}" fill="#000" fill-opacity="0.35" mask="url(#hole)"/>
     ${showSkin ? `<circle cx="${sx}" cy="${sy}" r="${sr}" fill="none" stroke="#00e0c6" stroke-width="${sw}"/>
       ${lbl(sx, sy - sr - fs*0.4, skinLbl, '#00e0c6')}` : ''}
-    <circle cx="${gx}" cy="${gy}" r="${gr}" fill="none" stroke="#ffd400" stroke-width="${sw}" stroke-dasharray="${sw*3} ${sw*2}"/>
-    ${lbl(gx, gy - gr - fs*0.4, 'TARJETA GRIS', '#ffd400')}`;
+    ${zones.map(z => `<circle cx="${z.x}" cy="${z.y}" r="${gr}" fill="none" stroke="${z.c}" stroke-width="${sw}" stroke-dasharray="${sw*3} ${sw*2}"/>
+      ${lbl(z.x, z.y - gr - fs*0.4, z.t, z.c)}`).join('')}`;
 }
 overlay.addEventListener('pointerdown', e => {
   const [W, H] = stageDims(); if (!W) return;
   const ctm = overlay.getScreenCTM(); if (!ctm) return;
   const pt = overlay.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
   const p = pt.matrixTransform(ctm.inverse());
-  const key = moveTarget === 'gray' ? 'grayPos' : 'skinPos';
-  const r = moveTarget === 'gray' ? cfg.grayR : cfg.skinR;
+  const key = moveTarget + 'Pos';
+  const r = moveTarget === 'skin' ? cfg.skinR : cfg.grayR;
   cfg[key] = clampPos({ x: p.x/W, y: p.y/H }, r, W, H);
   saveCfg(); drawOverlay();
   if (mode === 'review' && pending){ pending.result = analyze(pending.canvas); renderShotResult(); }
 });
-function setMove(t){ moveTarget = t; $('#mv-skin').classList.toggle('sel', t === 'skin'); $('#mv-gray').classList.toggle('sel', t === 'gray'); }
-$('#mv-skin').onclick = () => setMove('skin');
-$('#mv-gray').onclick = () => setMove('gray');
+const MOVES = ['skin', 'gray', 'white', 'black'];
+function setMove(t){ moveTarget = t; MOVES.forEach(k => $('#mv-' + k).classList.toggle('sel', k === t)); }
+MOVES.forEach(k => $('#mv-' + k).onclick = () => setMove(k));
 
 function stageMsg(t){ liveMsg = t || ''; const m = $('#stage-msg'); m.hidden = !liveMsg || mode !== 'live'; m.textContent = liveMsg; }
 
@@ -743,10 +823,11 @@ function enterCam(){
   const ses = purpose === 'session';
   setMove(ses && !cfg.useRef ? 'gray' : 'skin');
   $('#mv-skin').hidden = ses && !cfg.useRef;
-  $('#mv-skin').textContent = ses ? 'Mover referencia' : 'Mover piel';
+  $('#mv-skin').textContent = ses ? 'Referencia' : 'Piel';
+  startLevel();
   const ci = $('#cam-instr');
   ci.hidden = !ses;
-  ci.innerHTML = ses ? `<b>Calibración de sesión.</b> 1) Monta el celular en el soporte con la luz de la sesión. 2) Pulsa <b>Fijar cámara</b>. 3) Fotografía la tarjeta gris en el círculo amarillo${cfg.useRef ? ' y el objeto de referencia en el círculo verde' : ''}.` : '';
+  ci.innerHTML = ses ? `<b>Calibración de sesión.</b> 1) Monta el celular en el soporte con la luz de la sesión. 2) Pulsa <b>Fijar cámara</b>. 3) Fotografía la tarjeta con cada zona en su círculo (BLANCO, GRIS, NEGRO)${cfg.useRef ? ' y el objeto de referencia en el círculo verde' : ''}.` : '';
   $('#btn-cam-back').textContent = ses ? '← Cancelar calibración' : '← Volver al cuestionario';
   setMode('live');
   renderShots();
@@ -867,8 +948,49 @@ function renderCaps(){
   $('#btn-lock').textContent = cam.locked ? 'Volver a fijar' : 'Fijar cámara';
 }
 
+/* ---------- nivel con el sensor de orientación y control de quietud ---------- */
+const tilt = { on: false, b: null, g: null, hist: [] };
+const tiltDeg = () => tilt.b == null ? null : Math.hypot(tilt.b - cfg.levelRef.b, tilt.g - cfg.levelRef.g);
+function isStill(){
+  if (tilt.hist.length < 5) return false;
+  const span = i => Math.max(...tilt.hist.map(h => h[i])) - Math.min(...tilt.hist.map(h => h[i]));
+  return span(1) < 0.5 && span(2) < 0.5;
+}
+// Sin datos del sensor (equipo sin giroscopio) no se bloquea la captura
+function levelOk(){ return !tilt.on || tilt.b == null || (tiltDeg() <= cfg.levelTol && isStill()); }
+function renderLevel(){
+  $('#btn-level').textContent = tilt.on ? 'Poner nivel en cero' : 'Activar nivel';
+  if (!tilt.on || tilt.b == null){ $('#level').innerHTML = `<span class="badge b-warn">Nivel ${tilt.on ? 'esperando sensor' : 'inactivo'}</span>`; return; }
+  const d = tiltDeg(), st = isStill();
+  $('#level').innerHTML = `<span class="badge ${d <= cfg.levelTol ? 'b-ok' : 'b-bad'}">Inclinación ${fmt(d)}°</span>`
+    + `<span class="badge ${st ? 'b-ok' : 'b-bad'}">${st ? 'Quieto' : 'En movimiento'}</span>`;
+  if (mode === 'live' && cam.stream) $('#btn-capture').disabled = !levelOk();
+}
+function onOrient(e){
+  if (e.beta == null) return;
+  const t = performance.now();
+  tilt.b = e.beta; tilt.g = e.gamma;
+  tilt.hist.push([t, e.beta, e.gamma]);
+  while (tilt.hist.length && t - tilt.hist[0][0] > 1000) tilt.hist.shift();
+  renderLevel();
+}
+// iOS exige pedir permiso dentro de un toque del usuario
+function startLevel(){
+  if (tilt.on || !window.DeviceOrientationEvent) return renderLevel();
+  const on = () => { window.addEventListener('deviceorientation', onOrient); tilt.on = true; renderLevel(); };
+  const D = window.DeviceOrientationEvent;
+  if (typeof D.requestPermission === 'function') D.requestPermission().then(r => r === 'granted' && on()).catch(() => renderLevel());
+  else on();
+}
+$('#btn-level').onclick = () => {
+  if (!tilt.on) return startLevel();
+  if (tilt.b == null || !confirm('¿Tomar la posición actual del celular en el soporte como inclinación cero?')) return;
+  cfg.levelRef = { b: tilt.b, g: tilt.g }; saveCfg(); renderLevel();
+};
+
 $('#btn-capture').onclick = () => {
   if (!video.videoWidth) return;
+  if (!levelOk()){ alert('El celular está inclinado o en movimiento. Espera a que el nivel esté en verde.'); return; }
   const c = document.createElement('canvas');
   c.width = video.videoWidth; c.height = video.videoHeight;
   c.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, c.width, c.height);
@@ -876,7 +998,7 @@ $('#btn-capture').onclick = () => {
   const s = cam.settings;
   setPending(c, 'camara_web', {
     locked: !!cam.locked, exposureMode: s.exposureMode, exposureTime: s.exposureTime, iso: s.iso,
-    whiteBalanceMode: s.whiteBalanceMode, colorTemperature: s.colorTemperature
+    whiteBalanceMode: s.whiteBalanceMode, colorTemperature: s.colorTemperature, tilt: tilt.on ? tiltDeg() : null
   });
 };
 $('#btn-file').onclick = () => $('#file-in').click();
@@ -909,14 +1031,15 @@ function flagBadges(flags){
 
 // En calibración solo importan la tarjeta (y la referencia si se usa)
 function sessionFlags(r){
-  return r.flags.filter(f => cfg.useRef || !/^(piel_|b_bajo|roi_)/.test(f));
+  return r.flags.filter(f => cfg.useRef || !/^(piel_|b_bajo|roi_|ita_)/.test(f));
 }
 function sessionDrift(r){
-  const base = baselineSession(), flags = [], out = { base: null };
+  const base = baselineSession(pending && pending.source), flags = [], out = { base: null };
   if (!base || !r.grayRaw) return { flags, out };
   out.base = base.session_id;
   out.gray_dL = r.grayRaw.L - base.gray_raw_L;
-  if (Math.abs(out.gray_dL) > 3) flags.push('deriva_exposicion');
+  // Con exposición automática (iPhone) el L* crudo cambia siempre: solo es deriva si la cámara está fijada
+  if (Math.abs(out.gray_dL) > 3 && pending && pending.cam && pending.cam.locked) flags.push('deriva_exposicion');
   if (cfg.useRef && base.ref_used && r.ok){
     out.ref_dE = dE76(r, { L: base.ref_L, a: base.ref_a, b: base.ref_b });
     out.ref_dITA = r.ITA - base.ref_ITA;
@@ -960,7 +1083,8 @@ $('#btn-accept').onclick = () => {
   if (r.flags.some(f => lvl(f) === 'bad') && !confirm('Esta foto tiene problemas de calidad. ¿Aceptarla de todas formas?')) return;
   cur.shots.push({
     ITA: r.ITA, L: r.L, a: r.a, b: r.b, ITA_uncorrected: r.ITA_uncorrected,
-    grayUsed: r.grayUsed, gains: r.gains, flags: r.flags.slice(), source: pending.source,
+    grayUsed: r.grayUsed, fit: fitStr(r.card), ratioRel: r.card.ratioRel, cardDE: r.card.dEmax,
+    tilt: pending.cam && pending.cam.tilt, flags: r.flags.slice(), source: pending.source,
     cam: pending.cam, W: r.W, H: r.H, time: pending.time
   });
   pending = null;
@@ -980,7 +1104,9 @@ function acceptSession(r){
     timestamp: isoLocal(now), date: today(), operator: cfg.operator, device_label: cfg.device,
     capture_source: pending.source, cam_locked: !!c.locked, cam_exposure_mode: c.exposureMode, cam_exposure_time: c.exposureTime,
     cam_iso: c.iso, cam_wb_mode: c.whiteBalanceMode, cam_color_temp: c.colorTemperature, image_size: `${r.W || pending.canvas.width}x${r.H || pending.canvas.height}`,
-    gray_lin_r: r.grayRaw.r, gray_lin_g: r.grayRaw.g, gray_lin_b: r.grayRaw.b,
+    gray_lin_r: r.grayRaw.lin[0], gray_lin_g: r.grayRaw.lin[1], gray_lin_b: r.grayRaw.lin[2],
+    card_ratio_rel: r.card && r.card.ratioRel, card_dE_max: r.card && r.card.dEmax, card_fit: fitStr(r.card),
+    tilt_deg: c.tilt,
     gray_raw_L: r.grayRaw.L, gray_raw_a: r.grayRaw.a, gray_raw_b: r.grayRaw.b,
     ref_used: !!(cfg.useRef && r.ok),
     ref_L: cfg.useRef && r.ok ? r.L : null, ref_a: cfg.useRef && r.ok ? r.a : null, ref_b: cfg.useRef && r.ok ? r.b : null,
@@ -1012,6 +1138,16 @@ function coloValues(){
   const n = [L, a, b].filter(v => v != null).length;
   return { L, a, b, complete: n === 3, partial: n > 0 && n < 3, ITA: n === 3 ? itaDeg(L, b) : null };
 }
+// Método delta: dispersión entre fotos de L* y b* (con su covarianza) propagada al ITA, en grados
+function itaUnc(S){
+  if (S.length < 2) return null;
+  const n = S.length, L = S.map(s => s.L), B = S.map(s => s.b), mL = mean(L), mB = mean(B);
+  const vL = L.reduce((a, v) => a + (v - mL)**2, 0)/(n - 1), vB = B.reduce((a, v) => a + (v - mB)**2, 0)/(n - 1);
+  const cLB = L.reduce((a, v, i) => a + (v - mL)*(B[i] - mB), 0)/(n - 1);
+  const d = (mL - 50)**2 + mB**2, gL = mB/d, gB = -(mL - 50)/d;
+  return 180/Math.PI * Math.sqrt(Math.max(0, gL*gL*vL + gB*gB*vB + 2*gL*gB*cLB));
+}
+const maxOf = a => { const v = a.filter(x => x != null && isFinite(x)); return v.length ? Math.max(...v) : null; };
 function buildRecord(){
   const S = cur.shots, fz = fitzResult();
   const itas = S.map(s => s.ITA);
@@ -1033,12 +1169,16 @@ function buildRecord(){
     body_site: cfg.site,
     n_photos: S.length,
     L_mean: mean(S.map(s => s.L)), a_mean: mean(S.map(s => s.a)), b_mean: mean(S.map(s => s.b)),
-    ITA_mean, ITA_sd,
+    ITA_mean, ITA_sd, ITA_u_prop: itaUnc(S),
+    ITA_sens: itaSens(mean(S.map(s => s.L)), mean(S.map(s => s.b))),
     ITA_per_photo: itas.map(v => v.toFixed(2)).join(';'),
     ITA_category: cat.code, ITA_category_es: cat.es,
     ITA_uncorrected_mean: mean(S.map(s => s.ITA_uncorrected)),
     gray_card_used: S.every(s => s.grayUsed),
-    wb_gains_rgb: S.map(s => s.gains.map(g => g.toFixed(3)).join('/')).join(';'),
+    card_fit: S.map(s => s.fit).join(';'),
+    card_ratio_rel_max: maxOf(S.map(s => s.ratioRel == null ? null : Math.abs(s.ratioRel))),
+    card_dE_max: maxOf(S.map(s => s.cardDE)),
+    tilt_deg_max: maxOf(S.map(s => s.tilt)),
     capture_source: [...new Set(S.map(s => s.source))].join(';'),
     cam_locked: S.every(s => s.cam && s.cam.locked),
     cam_exposure_mode: c0.exposureMode, cam_exposure_time: c0.exposureTime, cam_iso: c0.iso,
@@ -1108,8 +1248,8 @@ $('#sum-save').onclick = () => {
 
 /* ---------- exportar CSV ---------- */
 const CSV_COLS = ['participant_id','session_id','timestamp','photo_time_first','operator','device_label','body_site','n_photos',
-  'L_mean','a_mean','b_mean','ITA_mean','ITA_sd','ITA_per_photo','ITA_category','ITA_category_es','ITA_uncorrected_mean',
-  'gray_card_used','wb_gains_rgb','capture_source','cam_locked','cam_exposure_mode','cam_exposure_time','cam_iso',
+  'L_mean','a_mean','b_mean','ITA_mean','ITA_sd','ITA_u_prop','ITA_sens','ITA_per_photo','ITA_category','ITA_category_es','ITA_uncorrected_mean',
+  'gray_card_used','card_fit','card_ratio_rel_max','card_dE_max','tilt_deg_max','capture_source','cam_locked','cam_exposure_mode','cam_exposure_time','cam_iso',
   'cam_wb_mode','cam_color_temp','image_size','quality_flags',
   'fitz_q1','fitz_q2','fitz_q3','fitz_q4','fitz_q5','fitz_q6','fitz_q7','fitz_q8','fitz_q9','fitz_q10',
   'fitz_score','fitz_type','fitz_type_num','monk_mst',
@@ -1118,6 +1258,7 @@ const CSV_COLS = ['participant_id','session_id','timestamp','photo_time_first','
 const SES_COLS = ['session_id','timestamp','date','operator','device_label','capture_source','cam_locked','cam_exposure_mode',
   'cam_exposure_time','cam_iso','cam_wb_mode','cam_color_temp','image_size',
   'gray_lin_r','gray_lin_g','gray_lin_b','gray_raw_L','gray_raw_a','gray_raw_b',
+  'card_ratio_rel','card_dE_max','card_fit','tilt_deg',
   'ref_used','ref_L','ref_a','ref_b','ref_ITA',
   'baseline_session_id','gray_dL_vs_baseline','ref_dE_vs_baseline','ref_dITA_vs_baseline',
   'quality_flags','user_agent','app_version'];
@@ -1147,7 +1288,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stopC
 if ('serviceWorker' in navigator && window.isSecureContext){ navigator.serviceWorker.register('sw.js').catch(() => {}); }
 
 // Ganchos para pruebas
-window.__ita = { linToLab, itaDeg, itaCat, analyze, fitzType, LIN, cfg: () => cfg, sessions: () => sessions, records: () => records };
+window.__ita = { linToLab, itaDeg, itaCat, itaSens, itaUnc, nextId, analyze, fitzType, LIN, cfg: () => cfg, sessions: () => sessions, records: () => records };
 
 show('home');
 })();
