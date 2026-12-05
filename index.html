@@ -302,7 +302,7 @@ input[type=range]{width:100%}
 (() => {
 'use strict';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const K_REC = 'itaapp.records.v1';
 const K_SES = 'itaapp.sessions.v1';
 const K_CFG = 'itaapp.config.v1';
@@ -577,7 +577,7 @@ function activeSession(){
   return null;
 }
 function baselineSession(src){
-  return sessions.find(s => s.device_label === cfg.device && s.capture_source === src) || null;
+  return sessions.find(s => s.device_label === cfg.device && s.capture_source === src && s.card_q_ref != null) || null;
 }
 function startCalibration(thenNew){
   afterCalib = !!thenNew;
@@ -1058,7 +1058,7 @@ function flagBadges(flags){
 
 // En calibración solo importan la tarjeta (y la referencia si se usa)
 function sessionFlags(r){
-  return r.flags.filter(f => cfg.useRef || !/^(piel_|b_bajo|roi_|ita_)/.test(f));
+  return r.flags.filter(f => f !== 'tarjeta_sin_referencia' && (cfg.useRef || !/^(piel_|b_bajo|roi_|ita_)/.test(f)));
 }
 function sessionDrift(r){
   const base = baselineSession(pending && pending.source), flags = [], out = { base: null };
