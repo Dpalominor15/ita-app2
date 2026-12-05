@@ -167,7 +167,9 @@ input[type=range]{width:100%}
       <div><label for="c-rg">Gris</label><input type="text" inputmode="decimal" id="c-rg" autocomplete="off"></div>
       <div><label for="c-rk">Negro</label><input type="text" inputmode="decimal" id="c-rk" autocomplete="off"></div>
     </div>
-    <label for="c-tol">Tolerancia del cociente blanco/gris (fracción)</label>
+    <p class="small muted">Referencia de la tarjeta en este celular: <span id="c-qref"></span></p>
+    <button type="button" class="link" id="c-forget-card">Olvidar referencia (tarjeta nueva o celular nuevo)</button>
+    <label for="c-tol">Tolerancia respecto a la referencia (fracción)</label>
     <input type="text" inputmode="decimal" id="c-tol" autocomplete="off">
     <label for="c-grayr">Tamaño de los círculos de la tarjeta: <span id="c-grayr-v"></span></label>
     <input type="range" id="c-grayr" min="5" max="25" step="1">
@@ -300,7 +302,7 @@ input[type=range]{width:100%}
 (() => {
 'use strict';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const K_REC = 'itaapp.records.v1';
 const K_SES = 'itaapp.sessions.v1';
 const K_CFG = 'itaapp.config.v1';
@@ -318,7 +320,7 @@ const DEFAULTS = {
   skinR: 0.22, grayR: 0.10,
   skinPos: {x: 0.5, y: 0.5}, grayPos: {x: 0.5, y: 0.85}, whitePos: {x: 0.25, y: 0.85}, blackPos: {x: 0.75, y: 0.85},
   // Reflectancia nominal de las 3 zonas de la tarjeta (reemplazar por la ficha del fabricante)
-  cardRho: {w: 0.90, g: 0.18, k: 0.03}, cardTol: 0.25,
+  cardRho: {w: 0.90, g: 0.18, k: 0.03}, cardTol: 0.25, cardQref: null, cardQrefDate: '',
   levelRef: {b: 0, g: 0}, levelTol: 3,
   camLock: null, instrument: ''
 };
@@ -438,8 +440,8 @@ const FLAG_INFO = {
   tarjeta_no_gris:      ['block','El círculo GRIS no está sobre la zona gris de la tarjeta'],
   tarjeta_dudosa:       ['warn', 'Tarjeta al límite (tinte de color o cociente blanco/gris cerca de la tolerancia)'],
   tarjeta_orden:        ['block','Las zonas no están en orden blanco > gris > negro: revisa los tres círculos'],
-  tarjeta_no_verificada:['block','No es la tarjeta de 3 zonas configurada (cociente blanco/gris fuera de tolerancia)'],
-  tarjeta_residuo_alto: ['warn', 'El ajuste de la tarjeta deja un error > 4 ΔE en sus zonas'],
+  tarjeta_no_verificada:['block','La tarjeta no coincide con la referencia registrada, o el círculo GRIS no está sobre la zona gris'],
+  tarjeta_sin_referencia:['bad', 'Tarjeta sin referencia registrada: calibra la sesión con la tarjeta real'],
   piel_fuera_de_rango:  ['block','La piel corregida queda fuera de 0–100 % de reflectancia: la tarjeta no corresponde'],
   ita_sensible:         ['warn', 'ITA muy sensible (L* cerca de 50 y b* bajo): > 5° por unidad de error'],
   correccion_extrema:   ['warn', 'Corrección de color muy fuerte'],
@@ -472,8 +474,7 @@ function analyze(canvas){
   if (!skinOk) return { ok: false, flags, grayRaw, grayUsed, card, W, H };
   const raw = linToLab(sk.r, sk.g, sk.b);
   if (!card.ok) return { ok: false, flags, grayRaw, grayUsed, card, W, H };
-  // Reflectancia estimada de la piel por canal: invertir y = k·ρ + o
-  const rho = [sk.r, sk.g, sk.b].map((v, c) => (v - card.o[c]) / card.k[c]);
+  const rho = [sk.r, sk.g, sk.b].map((v, c) => toRho(card, c, v));
   if (rho.some(v => v <= 0 || v > 1)) flags.push('piel_fuera_de_rango');
   const lab = linToLab(rho[0], rho[1], rho[2]);
   if (lab.b <= 1) flags.push('b_bajo_ita_inestable');
@@ -488,9 +489,9 @@ function analyze(canvas){
 // Sensibilidad del ITA: |∂ITA/∂(L*,b*)| = (180/π)/√((L*−50)² + b*²), en grados por unidad de L* o b*
 const itaSens = (L, b) => 180 / Math.PI / Math.hypot(L - 50, b);
 
-// Ajuste por mínimos cuadrados, por canal, de y = k·ρ + o con las 3 zonas neutras.
-// Con zonas neutras una matriz 3×3 no es identificable: se ajustan ganancia (exposición y balance) y
-// desplazamiento (luz parásita y nivel de negro) de cada canal.
+// La imagen del celular no es lineal (curva de tono: comprime blancos y levanta negros), así que el cociente
+// de la tarjeta no se puede comparar con el nominal. Se verifica contra el cociente de la misma tarjeta medido
+// una vez en este celular, y se linealiza por tramos: entre zonas vecinas y = y1·(ρ/ρ1)^γ, por canal.
 function cardFit(ctx, W, H, m, flags){
   const out = { ok: false, grayRaw: null };
   const Z = {};
@@ -509,30 +510,29 @@ function cardFit(ctx, W, H, m, flags){
   else if (chroma > 12) flags.push('tarjeta_dudosa');
   const Y = mu => 0.2126729*mu.r + 0.7151522*mu.g + 0.0721750*mu.b;
   const Yw = Y(Z.w.mu), Yg = Y(g), Yk = Y(Z.k.mu);
-  if (!(Yw > Yg && Yg > Yk)){ flags.push('tarjeta_orden'); return out; }
-  // Verificación independiente de la exposición: (Yw−Yk)/(Yg−Yk) medido vs nominal
-  const R = cfg.cardRho, q = (Yw - Yk)/(Yg - Yk), qn = (R.w - R.k)/(R.g - R.k);
-  out.ratioRel = q/qn - 1;
-  if (Math.abs(out.ratioRel) > cfg.cardTol){ flags.push('tarjeta_no_verificada'); return out; }
-  if (Math.abs(out.ratioRel) > cfg.cardTol/2) flags.push('tarjeta_dudosa');
-  const x = [R.w, R.g, R.k], xm = (x[0] + x[1] + x[2])/3, sxx = x.reduce((a, v) => a + (v - xm)**2, 0);
-  out.k = []; out.o = [];
-  for (const ch of ['r', 'g', 'b']){
-    const y = [Z.w.mu[ch], g[ch], Z.k.mu[ch]], ym = (y[0] + y[1] + y[2])/3;
-    const k = x.reduce((a, v, i) => a + (v - xm)*(y[i] - ym), 0) / sxx;
-    out.k.push(k); out.o.push(ym - k*xm);
-  }
-  if (out.k.some(k => !(k > 0))){ flags.push('tarjeta_orden'); return out; }
-  // Error residual: cada zona corregida contra su gris neutro nominal (ΔE76)
-  out.dEmax = Math.max(...[Z.w.mu, g, Z.k.mu].map((mu, i) => {
-    const c = ['r', 'g', 'b'].map((ch, j) => (mu[ch] - out.o[j]) / out.k[j]);
-    return dE76(linToLab(c[0], c[1], c[2]), linToLab(x[i], x[i], x[i]));
-  }));
-  if (out.dEmax > 4) flags.push('tarjeta_residuo_alto');
+  if (!(Yw > Yg && Yg > Yk && Yk > 0)){ flags.push('tarjeta_orden'); return out; }
+  out.q = (Yw - Yk)/(Yg - Yk);
+  // Una hoja blanca u otro objeto claro en el círculo GRIS da q ≈ 1; una tarjeta real, q > 2
+  if (out.q < 2){ flags.push('tarjeta_no_verificada'); return out; }
+  if (cfg.cardQref){
+    out.ratioRel = out.q/cfg.cardQref - 1;
+    if (Math.abs(out.ratioRel) > cfg.cardTol){ flags.push('tarjeta_no_verificada'); return out; }
+    if (Math.abs(out.ratioRel) > cfg.cardTol/2) flags.push('tarjeta_dudosa');
+  } else flags.push('tarjeta_sin_referencia');
+  const R = cfg.cardRho;
+  out.y = ['r', 'g', 'b'].map(ch => [Z.k.mu[ch], g[ch], Z.w.mu[ch]]);
+  if (out.y.some(y => !(y[0] > 0 && y[1] > y[0] && y[2] > y[1]))){ flags.push('tarjeta_orden'); return out; }
+  out.gam = out.y.map(y => [Math.log(y[1]/y[0])/Math.log(R.g/R.k), Math.log(y[2]/y[1])/Math.log(R.w/R.g)]);
   out.ok = true;
   return out;
 }
-const fitStr = c => c && c.k ? c.k.map(v => v.toFixed(3)).join('/') + '|' + c.o.map(v => v.toFixed(4)).join('/') : '';
+// Reflectancia del canal c para el valor lineal v: tramo negro–gris o gris–blanco (extrapola fuera de ellos)
+function toRho(card, c, v){
+  if (!(v > 0)) return 0;
+  const yg = card.y[c][1], [g1, g2] = card.gam[c];
+  return cfg.cardRho.g * Math.pow(v/yg, 1/(v <= yg ? g1 : g2));
+}
+const fitStr = c => c && c.gam ? c.gam.map(v => v.map(x => x.toFixed(3)).join('/')).join(' ') : '';
 
 /* ---------- fototipo: 2 preguntas ancladas (quemadura y bronceado) + 2 covariables ----------
    El fototipo de Fitzpatrick se define por la respuesta de la piel al sol (quemadura y bronceado).
@@ -682,6 +682,7 @@ function renderConfig(){
   $('#c-lock').checked = cfg.reapplyLock;
   $('#c-skinr').value = Math.round(cfg.skinR*100); $('#c-skinr-v').textContent = Math.round(cfg.skinR*100) + ' %';
   $('#c-grayr').value = Math.round(cfg.grayR*100); $('#c-grayr-v').textContent = Math.round(cfg.grayR*100) + ' %';
+  $('#c-qref').textContent = cfg.cardQref ? `q = ${fmt(cfg.cardQref, 2)} (${cfg.cardQrefDate})` : 'sin registrar; se registra en la próxima calibración de sesión';
   $('#c-rw').value = cfg.cardRho.w; $('#c-rg').value = cfg.cardRho.g; $('#c-rk').value = cfg.cardRho.k; $('#c-tol').value = cfg.cardTol;
   $('#c-camlock').textContent = cfg.camLock ? camLockText(cfg.camLock) : 'ninguno';
   $('#c-version').textContent = 'Versión ' + APP_VERSION;
@@ -705,6 +706,10 @@ $('#c-save').onclick = () => {
   saveCfg(); show('home');
 };
 $('#c-cancel').onclick = () => show('home');
+$('#c-forget-card').onclick = () => {
+  if (!confirm('¿Olvidar la referencia de la tarjeta? La próxima calibración de sesión registrará una nueva.')) return;
+  cfg.cardQref = null; cfg.cardQrefDate = ''; saveCfg(); renderConfig();
+};
 $('#c-forget').onclick = () => { cfg.camLock = null; saveCfg(); renderConfig(); };
 $('#c-wipe').onclick = () => {
   const unexp = records.filter(r => !r._exported).length + sessions.filter(s => !s._exported).length;
@@ -1082,6 +1087,7 @@ function renderShotResult(){
     const d = sessionDrift(r);
     const g = r.grayRaw;
     body = `<b>Tarjeta gris (sin corregir)</b>
+      <p class="small">Cociente de la tarjeta q = ${fmt(r.card && r.card.q, 2)} · referencia ${cfg.cardQref ? fmt(cfg.cardQref, 2) : 'se registrará al aceptar'}</p>
       <p class="small">L* ${fmt(g && g.L)} · a* ${fmt(g && g.a)} · b* ${fmt(g && g.b)}${d.out.base ? ` · ΔL* vs base ${fmt(d.out.gray_dL)}` : ' · esta será la sesión base'}</p>
       ${cfg.useRef && r.ok ? `<b>Referencia</b><p class="small">ITA ${fmt(r.ITA)}° · L* ${fmt(r.L)} · a* ${fmt(r.a)} · b* ${fmt(r.b)}${d.out.ref_dE != null ? ` · ΔE vs base ${fmt(d.out.ref_dE)} · ΔITA ${fmt(d.out.ref_dITA)}°` : ''}</p>` : ''}
       <div>${flagBadges(flags.concat(d.flags)) || '<span class="badge b-ok">Calibración correcta</span>'}</div>`;
@@ -1105,7 +1111,7 @@ $('#btn-accept').onclick = () => {
   if (r.flags.some(f => lvl(f) === 'bad') && !confirm('Esta foto tiene problemas de calidad. ¿Aceptarla de todas formas?')) return;
   cur.shots.push({
     ITA: r.ITA, L: r.L, a: r.a, b: r.b, ITA_uncorrected: r.ITA_uncorrected,
-    grayUsed: r.grayUsed, fit: fitStr(r.card), ratioRel: r.card.ratioRel, cardDE: r.card.dEmax,
+    grayUsed: r.grayUsed, fit: fitStr(r.card), ratioRel: r.card.ratioRel, cardQ: r.card.q,
     tilt: pending.cam && pending.cam.tilt, flags: r.flags.slice(), source: pending.source,
     cam: pending.cam, W: r.W, H: r.H, time: pending.time
   });
@@ -1114,8 +1120,14 @@ $('#btn-accept').onclick = () => {
   setMode('live'); renderShots();
 };
 function acceptSession(r){
-  const flags = sessionFlags(r);
+  let flags = sessionFlags(r);
   if (blockingFlags(flags).length) return;
+  if (!cfg.cardQref){
+    if (!r.card || !r.card.q || !confirm(`¿Los tres círculos están sobre la tarjeta real (blanco, gris y negro)?\n\nSu cociente medido, q = ${fmt(r.card.q, 2)}, quedará como referencia de este celular. Las próximas fotos deben coincidir con él (±${Math.round(cfg.cardTol*100)} %).`)) return;
+    cfg.cardQref = r.card.q; cfg.cardQrefDate = today(); saveCfg();
+    r.card.ratioRel = 0;
+    flags = flags.filter(f => f !== 'tarjeta_sin_referencia');
+  }
   const d = sessionDrift(r);
   const now = new Date(), c = pending.cam || {};
   const p = n => String(n).padStart(2, '0');
@@ -1127,7 +1139,7 @@ function acceptSession(r){
     capture_source: pending.source, cam_locked: !!c.locked, cam_exposure_mode: c.exposureMode, cam_exposure_time: c.exposureTime,
     cam_iso: c.iso, cam_wb_mode: c.whiteBalanceMode, cam_color_temp: c.colorTemperature, image_size: `${r.W || pending.canvas.width}x${r.H || pending.canvas.height}`,
     gray_lin_r: r.grayRaw.lin[0], gray_lin_g: r.grayRaw.lin[1], gray_lin_b: r.grayRaw.lin[2],
-    card_ratio_rel: r.card && r.card.ratioRel, card_dE_max: r.card && r.card.dEmax, card_fit: fitStr(r.card),
+    card_ratio_rel: r.card && r.card.ratioRel, card_q: r.card && r.card.q, card_q_ref: cfg.cardQref, card_fit: fitStr(r.card),
     tilt_deg: c.tilt,
     gray_raw_L: r.grayRaw.L, gray_raw_a: r.grayRaw.a, gray_raw_b: r.grayRaw.b,
     ref_used: !!(cfg.useRef && r.ok),
@@ -1199,7 +1211,7 @@ function buildRecord(){
     gray_card_used: S.every(s => s.grayUsed),
     card_fit: S.map(s => s.fit).join(';'),
     card_ratio_rel_max: maxOf(S.map(s => s.ratioRel == null ? null : Math.abs(s.ratioRel))),
-    card_dE_max: maxOf(S.map(s => s.cardDE)),
+    card_q_mean: mean(S.map(s => s.cardQ)), card_q_ref: cfg.cardQref,
     tilt_deg_max: maxOf(S.map(s => s.tilt)),
     capture_source: [...new Set(S.map(s => s.source))].join(';'),
     cam_locked: S.every(s => s.cam && s.cam.locked),
@@ -1272,7 +1284,7 @@ $('#sum-save').onclick = () => {
 /* ---------- exportar CSV ---------- */
 const CSV_COLS = ['participant_id','session_id','timestamp','photo_time_first','operator','device_label','body_site','n_photos',
   'L_mean','a_mean','b_mean','ITA_mean','ITA_sd','ITA_u_prop','ITA_sens','ITA_per_photo','ITA_category','ITA_category_es','ITA_uncorrected_mean',
-  'gray_card_used','card_fit','card_ratio_rel_max','card_dE_max','tilt_deg_max','capture_source','cam_locked','cam_exposure_mode','cam_exposure_time','cam_iso',
+  'gray_card_used','card_fit','card_ratio_rel_max','card_q_mean','card_q_ref','tilt_deg_max','capture_source','cam_locked','cam_exposure_mode','cam_exposure_time','cam_iso',
   'cam_wb_mode','cam_color_temp','image_size','quality_flags',
   'fitz_version','fitz_burn','fitz_tan','fitz_type','fitz_type_num','fitz_rule','fitz_flag','sun_4w','product_forearm','monk_mst',
   'colorimeter_instrument','colorimeter_L','colorimeter_a','colorimeter_b','colorimeter_ITA',
@@ -1280,7 +1292,7 @@ const CSV_COLS = ['participant_id','session_id','timestamp','photo_time_first','
 const SES_COLS = ['session_id','timestamp','date','operator','device_label','capture_source','cam_locked','cam_exposure_mode',
   'cam_exposure_time','cam_iso','cam_wb_mode','cam_color_temp','image_size',
   'gray_lin_r','gray_lin_g','gray_lin_b','gray_raw_L','gray_raw_a','gray_raw_b',
-  'card_ratio_rel','card_dE_max','card_fit','tilt_deg',
+  'card_ratio_rel','card_q','card_q_ref','card_fit','tilt_deg',
   'ref_used','ref_L','ref_a','ref_b','ref_ITA',
   'baseline_session_id','gray_dL_vs_baseline','ref_dE_vs_baseline','ref_dITA_vs_baseline',
   'quality_flags','user_agent','app_version'];
@@ -1310,7 +1322,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stopC
 if ('serviceWorker' in navigator && window.isSecureContext){ navigator.serviceWorker.register('sw.js').catch(() => {}); }
 
 // Ganchos para pruebas
-window.__ita = { linToLab, itaDeg, itaCat, itaSens, itaUnc, nextId, analyze, fitzResult: () => fitzResult(), LIN, cfg: () => cfg, sessions: () => sessions, records: () => records };
+window.__ita = { linToLab, itaDeg, itaCat, itaSens, itaUnc, nextId, analyze, toRho, fitzResult: () => fitzResult(), LIN, cfg: () => cfg, sessions: () => sessions, records: () => records };
 
 show('home');
 })();

@@ -2,7 +2,7 @@
 
 Web app (PWA) para registrar, por participante, el **ITA°** de la piel (desde una foto de celular), el **fototipo Fitzpatrick** (por cuestionario) y la **escala Monk (MST)**, como variables para modelos de ML sobre señales PPG.
 
-**Versión 1.3.0.** Fototipo con 2 preguntas ancladas (quemadura y bronceado). **1.2.0:** Tarjeta de 3 zonas (blanco, gris 18 %, negro) con verificación, ajuste por canal, incertidumbre del ITA, ID automático y nivel con el sensor de orientación. Ver [Cambios en 1.2.0](#cambios-en-120).
+**Versión 1.4.0.** Tarjeta verificada contra una referencia medida en el propio celular y linealización por tramos. **1.3.0:** Fototipo con 2 preguntas ancladas (quemadura y bronceado). **1.2.0:** Tarjeta de 3 zonas (blanco, gris 18 %, negro) con verificación, ajuste por canal, incertidumbre del ITA, ID automático y nivel con el sensor de orientación. Ver [Cambios en 1.2.0](#cambios-en-120).
 
 ## Por qué el tono de piel importa para este PPG (rojo e infrarrojo)
 
@@ -44,8 +44,8 @@ Sin HTTPS (por ejemplo abriendo el archivo directamente) solo funciona el botón
 
 1. Los píxeles dentro del círculo se pasan de sRGB a RGB lineal.
 2. Se calcula una media robusta: se descarta el 10 % más oscuro y el 10 % más brillante (vello, poros y brillos).
-3. **Verificación de la tarjeta:** el cociente Q = (Y_blanco − Y_negro)/(Y_gris − Y_negro) no depende de la exposición. Se compara con el nominal (ρ_b − ρ_n)/(ρ_g − ρ_n); si difiere más de la tolerancia (25 % por defecto) la foto se bloquea. Una hoja blanca, la piel u otro objeto en el círculo gris no pasa.
-4. **Corrección con la tarjeta:** por cada canal c se ajusta por mínimos cuadrados y_c = k_c·ρ + o_c con las 3 zonas (k_c: exposición y balance de blancos; o_c: luz parásita y nivel de negro), y la reflectancia de la piel es ρ̂_c = (y_c − o_c)/k_c. Con zonas neutras una matriz 3×3 no es identificable; este ajuste afín es lo máximo que permite una tarjeta de 3 grises. El error residual (ΔE máximo de las zonas corregidas frente a su gris nominal) se guarda en `card_dE_max`.
+3. **Verificación de la tarjeta:** se mide q = (Y_blanco − Y_negro)/(Y_gris − Y_negro). La imagen del celular no es lineal (la curva de tono comprime los blancos y levanta los negros), así que q **no** coincide con el nominal (ρ_b − ρ_n)/(ρ_g − ρ_n): en una simulación con curva de tono típica, una tarjeta real da q ≈ 3,8 frente a 5,8 nominal. Por eso, en la primera calibración de sesión el operador confirma que es la tarjeta real y su q queda como **referencia de ese celular**; después cada foto debe coincidir con ella (±25 % por defecto). Además, q < 2 bloquea siempre: una hoja blanca u otro objeto claro en el círculo GRIS da q ≈ 1.
+4. **Linealización por tramos:** por cada canal, entre zonas vecinas se ajusta y = y₁·(ρ/ρ₁)^γ con las reflectancias nominales (tramo negro–gris y tramo gris–blanco), y la reflectancia de la piel se obtiene invirtiendo el tramo que le corresponde. Corrige exposición, balance de blancos y la curva de tono del celular. En la simulación, el ITA recuperado quedó a 1–3° del verdadero en piel clara, media y oscura. Los γ de cada foto se guardan en `card_fit`.
 5. RGB lineal (reflectancia) → XYZ → CIE L\*a\*b\* (D65).
 6. `ITA° = arctan((L* − 50) / b*) × 180 / π`.
 7. **Incertidumbre (método delta):** con r = √((L\*−50)² + b\*²), la sensibilidad es |∂ITA/∂(L\*, b\*)| = (180/π)/r grados por unidad (`ITA_sens`). La dispersión entre fotos de L\* y b\*, con su covarianza, se propaga al ITA: σ²_ITA = (180/π)²·(g_L²σ_L² + g_b²σ_b² + 2g_Lg_b·cov), con g_L = b\*/r² y g_b = −(L\*−50)/r² (`ITA_u_prop`). Si la sensibilidad supera 5°/unidad se marca `ita_sensible`.
@@ -89,8 +89,8 @@ Esta redacción es propia del estudio y no es un instrumento validado: hay que d
 | ITA_category / ITA_category_es | Categoría ITA (código en inglés / texto en español) |
 | ITA_uncorrected_mean | ITA sin corrección de la tarjeta (para control) |
 | ITA_u_prop, ITA_sens | Incertidumbre del ITA propagada desde L\* y b\* (°) y sensibilidad (° por unidad) |
-| gray_card_used, card_fit | Uso de la tarjeta y ajuste por foto `k_r/k_g/k_b\|o_r/o_g/o_b` |
-| card_ratio_rel_max, card_dE_max | Mayor desvío relativo del cociente de la tarjeta y mayor error residual (ΔE) |
+| gray_card_used, card_fit | Uso de la tarjeta y γ por foto (`γnegro–gris/γgris–blanco` para R, G y B) |
+| card_ratio_rel_max, card_q_mean, card_q_ref | Mayor desvío relativo de q respecto a la referencia, q medio y referencia |
 | tilt_deg_max | Mayor inclinación del celular al disparar (°), si hay sensor |
 | capture_source | `camara_web` (cámara en vivo) o `app_camara` (app nativa) |
 | cam_locked, cam_* | Estado y valores de la cámara, cuando el navegador los informa |
@@ -109,7 +109,7 @@ Esta redacción es propia del estudio y no es un instrumento validado: hay que d
 | session_id, timestamp, date, operator, device_label | Identificación |
 | cam_* | Valores de la cámara al calibrar |
 | gray_lin_r/g/b, gray_raw_L/a/b | Zona gris sin corregir: RGB lineal y L\*a\*b\* (exposición y balance del día) |
-| card_ratio_rel, card_dE_max, card_fit, tilt_deg | Verificación y ajuste de la tarjeta, e inclinación |
+| card_ratio_rel, card_q, card_q_ref, card_fit, tilt_deg | Verificación y linealización de la tarjeta, e inclinación |
 | ref_used, ref_L/a/b, ref_ITA | Objeto de referencia, corregido con la tarjeta (si se usa) |
 | baseline_session_id | Sesión base del mismo celular |
 | gray_dL_vs_baseline | Cambio de L\* de la tarjeta respecto a la sesión base |
@@ -126,7 +126,7 @@ Esta redacción es propia del estudio y no es un instrumento validado: hay que d
 | `tarjeta_saturada` | La zona blanca o gris está sobreexpuesta |
 | `tarjeta_no_gris` | El círculo GRIS tiene croma > 20, así que no está sobre la zona gris |
 | `tarjeta_orden` | Las zonas no cumplen blanco > gris > negro |
-| `tarjeta_no_verificada` | El cociente blanco/gris no coincide con la tarjeta configurada |
+| `tarjeta_no_verificada` | q < 2, o q fuera de la tolerancia respecto a la referencia registrada |
 | `piel_fuera_de_rango` | La reflectancia corregida de la piel queda fuera de 0–1 (L\* > 100, por ejemplo) |
 | `roi_pequena` | El círculo de piel tiene muy pocos píxeles |
 
@@ -144,8 +144,8 @@ Esta redacción es propia del estudio y no es un instrumento validado: hay que d
 |---|---|
 | `piel_no_uniforme` | La desviación estándar de L\* en la piel es mayor que 5 |
 | `tarjeta_no_uniforme` | Sombra o reflejo sobre la tarjeta |
-| `tarjeta_dudosa` | Croma de la zona gris entre 12 y 20, o cociente con más de la mitad de la tolerancia |
-| `tarjeta_residuo_alto` | El ajuste de la tarjeta deja un error > 4 ΔE |
+| `tarjeta_dudosa` | Croma de la zona gris entre 12 y 20, o q con más de la mitad de la tolerancia |
+| `tarjeta_sin_referencia` | Todavía no se registró la referencia de la tarjeta (se pide confirmar) |
 | `ita_sensible` | Sensibilidad del ITA > 5° por unidad de L\* o b\* |
 | `variabilidad_alta` | La desviación estándar del ITA entre fotos es mayor que 3° |
 
@@ -155,7 +155,7 @@ Sin instrumento de referencia no se puede afirmar exactitud absoluta; sí se pue
 
 1. Dos personas del equipo se miden repetidas veces (al menos 5–6 por persona, en días distintos), con el mismo celular, soporte, luz y tarjeta. Cada repetición se guarda como `P-001-R2`, `P-001-R3`…
 2. `python analisis/repetibilidad.py ita_participantes_….csv ita_sesiones_….csv` calcula la desviación estándar intra-sujeto (Sw), el coeficiente de repetibilidad CR = 2,77·Sw (Bland y Altman 1996), la concordancia de Fitzpatrick y Monk entre repeticiones y los umbrales sugeridos para `variabilidad_alta` y para la tolerancia de la tarjeta. Con solo dos personas no se reporta ICC.
-3. El CSV de sesiones (`card_ratio_rel`, `card_dE_max`) muestra si la respuesta de la cámara es estable entre días.
+3. El CSV de sesiones (`card_q`, `card_ratio_rel`) muestra si la respuesta de la cámara es estable entre días.
 
 Si más adelante se consigue un colorímetro, los campos de “Validación con colorímetro” siguen disponibles (Lin y Bland-Altman entre `ITA_mean` y `colorimeter_ITA`).
 
@@ -194,3 +194,10 @@ Si más adelante se consigue un colorímetro, los campos de “Validación con c
 
 - Fototipo FB2-v1: 2 preguntas ancladas (quemadura y bronceado), sin puntaje; covariables `sun_4w` y `product_forearm`.
 - **Columnas:** `fitz_q1…fitz_q10` y `fitz_score` se reemplazan por `fitz_version`, `fitz_burn`, `fitz_tan`, `fitz_rule`, `fitz_flag`, `sun_4w`, `product_forearm`.
+
+## Cambios en 1.4.0
+
+- La tarjeta se verifica contra su propio cociente q medido en este celular (registrado al confirmar la primera calibración), no contra el nominal, que la curva de tono del celular hace inalcanzable.
+- Linealización por tramos (potencia entre zonas vecinas) en lugar del ajuste afín.
+- Configuración: muestra la referencia y permite olvidarla (tarjeta o celular nuevos).
+- **Columnas:** `card_dE_max` se reemplaza por `card_q` / `card_q_mean` y `card_q_ref`; `card_fit` guarda los γ.
