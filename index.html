@@ -302,7 +302,7 @@ input[type=range]{width:100%}
 (() => {
 'use strict';
 
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.4.2';
 const K_REC = 'itaapp.records.v1';
 const K_SES = 'itaapp.sessions.v1';
 const K_CFG = 'itaapp.config.v1';
@@ -510,6 +510,7 @@ function cardFit(ctx, W, H, m, flags){
   else if (chroma > 12) flags.push('tarjeta_dudosa');
   const Y = mu => 0.2126729*mu.r + 0.7151522*mu.g + 0.0721750*mu.b;
   const Yw = Y(Z.w.mu), Yg = Y(g), Yk = Y(Z.k.mu);
+  out.Lz = [Yw, Yg, Yk].map(LfromY);
   if (!(Yw > Yg && Yg > Yk && Yk > 0)){ flags.push('tarjeta_orden'); return out; }
   out.q = (Yw - Yk)/(Yg - Yk);
   // Una hoja blanca u otro objeto claro en el círculo GRIS da q ≈ 1; una tarjeta real, q > 2
@@ -1097,7 +1098,9 @@ function renderShotResult(){
       <div class="small muted" style="text-align:right">L* ${fmt(r.L)} · a* ${fmt(r.a)} · b* ${fmt(r.b)}<br>${r.nPixels.toLocaleString('es')} px · DE L* ${fmt(r.sdL)}</div></div>
       <div style="margin-top:6px">${flagBadges(flags) || '<span class="badge b-ok">Calidad correcta</span>'}</div>`;
   }
-  $('#shot-result').innerHTML = body
+  // Diagnóstico de q: L* sin corregir de cada zona (blanco ≥ 97 = recortado; negro alto = reflejo)
+  const Lz = r.card && r.card.Lz, cardLine = Lz ? `<p class="small">Zonas sin corregir: blanco L* ${fmt(Lz[0])} · gris L* ${fmt(Lz[1])} · negro L* ${fmt(Lz[2])} · q = ${fmt(r.card.q, 2)}${cfg.cardQref ? ` (referencia ${fmt(cfg.cardQref, 2)})` : ''}</p>` : '';
+  $('#shot-result').innerHTML = body + cardLine
     + (blocks.length ? '<div class="alert bad">No se puede aceptar: corrige lo marcado y repite la foto (o mueve el círculo tocando la imagen).</div>'
        : bad ? '<div class="alert bad">Se recomienda repetir la foto.</div>' : '')
     + '<p class="small muted">Toca la imagen para mover el círculo seleccionado; el cálculo se actualiza.</p>';
