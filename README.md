@@ -2,7 +2,7 @@
 
 Web app (PWA) para registrar, por participante, el **ITA°** de la piel (desde una foto de celular), el **fototipo Fitzpatrick** (por cuestionario) y la **escala Monk (MST)**, como variables para modelos de ML sobre señales PPG.
 
-**Versión 1.4.0.** Tarjeta verificada contra una referencia medida en el propio celular y linealización por tramos. **1.3.0:** Fototipo con 2 preguntas ancladas (quemadura y bronceado). **1.2.0:** Tarjeta de 3 zonas (blanco, gris 18 %, negro) con verificación, ajuste por canal, incertidumbre del ITA, ID automático y nivel con el sensor de orientación. Ver [Cambios en 1.2.0](#cambios-en-120).
+**Versión 1.5.0.** Corrección solo con gris y blanco; bloquea fotos congeladas. **1.4.0:** Tarjeta verificada contra una referencia medida en el propio celular y linealización por tramos. **1.3.0:** Fototipo con 2 preguntas ancladas (quemadura y bronceado). **1.2.0:** Tarjeta de 3 zonas (blanco, gris 18 %, negro) con verificación, ajuste por canal, incertidumbre del ITA, ID automático y nivel con el sensor de orientación. Ver [Cambios en 1.2.0](#cambios-en-120).
 
 ## Por qué el tono de piel importa para este PPG (rojo e infrarrojo)
 
@@ -45,7 +45,7 @@ Sin HTTPS (por ejemplo abriendo el archivo directamente) solo funciona el botón
 1. Los píxeles dentro del círculo se pasan de sRGB a RGB lineal.
 2. Se calcula una media robusta: se descarta el 10 % más oscuro y el 10 % más brillante (vello, poros y brillos).
 3. **Verificación de la tarjeta:** se mide q = (Y_blanco − Y_negro)/(Y_gris − Y_negro). La imagen del celular no es lineal (la curva de tono comprime los blancos y levanta los negros), así que q **no** coincide con el nominal (ρ_b − ρ_n)/(ρ_g − ρ_n): en una simulación con curva de tono típica, una tarjeta real da q ≈ 3,8 frente a 5,8 nominal. Por eso, en la primera calibración de sesión el operador confirma que es la tarjeta real y su q queda como **referencia de ese celular**; después cada foto debe coincidir con ella (±25 % por defecto). Además, q < 2 bloquea siempre: una hoja blanca u otro objeto claro en el círculo GRIS da q ≈ 1.
-4. **Linealización por tramos:** por cada canal, entre zonas vecinas se ajusta y = y₁·(ρ/ρ₁)^γ con las reflectancias nominales (tramo negro–gris y tramo gris–blanco), y la reflectancia de la piel se obtiene invirtiendo el tramo que le corresponde. Corrige exposición, balance de blancos y la curva de tono del celular. En la simulación, el ITA recuperado quedó a 1–3° del verdadero en piel clara, media y oscura. Los γ de cada foto se guardan en `card_fit`.
+4. **Linealización con gris y blanco (desde 1.5.0):** por cada canal se ajusta y = y_gris·(ρ/0,18)^γ con las zonas gris y blanca, y la reflectancia de la piel es ρ̂ = 0,18·(y/y_gris)^(1/γ). Corrige exposición, balance de blancos y la curva de tono. **El negro no entra en la corrección:** en el montaje real casi siempre tiene reflejo (γ negro–gris 0,3–0,5 el 6 dic.), y en simulación eso sesgaba el ITA hasta −13°; con solo gris y blanco el error simulado fue ≤ 2° (hasta 4,5° en piel muy oscura). El negro se usa solo para verificar (orden y q ≥ 2) y para avisar `negro_con_reflejo`.
 5. RGB lineal (reflectancia) → XYZ → CIE L\*a\*b\* (D65).
 6. `ITA° = arctan((L* − 50) / b*) × 180 / π`.
 7. **Incertidumbre (método delta):** con r = √((L\*−50)² + b\*²), la sensibilidad es |∂ITA/∂(L\*, b\*)| = (180/π)/r grados por unidad (`ITA_sens`). La dispersión entre fotos de L\* y b\*, con su covarianza, se propaga al ITA: σ²_ITA = (180/π)²·(g_L²σ_L² + g_b²σ_b² + 2g_Lg_b·cov), con g_L = b\*/r² y g_b = −(L\*−50)/r² (`ITA_u_prop`). Si la sensibilidad supera 5°/unidad se marca `ita_sensible`.
@@ -201,3 +201,10 @@ Si más adelante se consigue un colorímetro, los campos de “Validación con c
 - Linealización por tramos (potencia entre zonas vecinas) en lugar del ajuste afín.
 - Configuración: muestra la referencia y permite olvidarla (tarjeta o celular nuevos).
 - **Columnas:** `card_dE_max` se reemplaza por `card_q` / `card_q_mean` y `card_q_ref`; `card_fit` guarda los γ.
+
+## Cambios en 1.5.0
+
+- Corrección con gris y blanco; el negro solo verifica. Aviso `negro_con_reflejo`.
+- Se retira el aviso por diferencia con la referencia de q (con exposición automática salía en casi todas las fotos); q se sigue guardando.
+- Bloquea una foto idéntica a una anterior (vista de cámara congelada).
+- Bloqueo por γ gris–blanco fuera de [0,3; 3].

@@ -302,7 +302,7 @@ input[type=range]{width:100%}
 (() => {
 'use strict';
 
-const APP_VERSION = '1.4.3';
+const APP_VERSION = '1.5.0';
 const K_REC = 'itaapp.records.v1';
 const K_SES = 'itaapp.sessions.v1';
 const K_CFG = 'itaapp.config.v1';
@@ -442,6 +442,7 @@ const FLAG_INFO = {
   tarjeta_orden:        ['block','Las zonas no están en orden blanco > gris > negro: revisa los tres círculos'],
   tarjeta_no_verificada:['block','Algún círculo no está sobre su zona de la tarjeta, o hay reflejo o sombra (revisa los L* de cada zona)'],
   tarjeta_sin_referencia:['bad', 'Tarjeta sin referencia registrada: calibra la sesión con la tarjeta real'],
+  negro_con_reflejo:    ['warn', 'La tarjeta negra tiene reflejo o mucha luz: inclínala o cámbiala de lugar (no afecta el ITA)'],
   piel_fuera_de_rango:  ['block','La piel corregida queda fuera de 0–100 % de reflectancia: la tarjeta no corresponde'],
   ita_sensible:         ['warn', 'ITA muy sensible (L* cerca de 50 y b* bajo): > 5° por unidad de error'],
   correccion_extrema:   ['warn', 'Corrección de color muy fuerte'],
@@ -517,23 +518,24 @@ function cardFit(ctx, W, H, m, flags){
   if (out.q < 2){ flags.push('tarjeta_no_verificada'); return out; }
   if (cfg.cardQref){
     out.ratioRel = out.q/cfg.cardQref - 1;
-    // Con exposición automática q cambia con el encuadre (8,6 al calibrar, 10,2 con el brazo): solo avisa
-    if (Math.abs(out.ratioRel) > cfg.cardTol) flags.push('tarjeta_dudosa');
+    // q cambia con la exposición automática (3,3 al calibrar, 3,9–5,8 con el brazo, 6 dic.): solo se registra, no avisa
   } else flags.push('tarjeta_sin_referencia');
   const R = cfg.cardRho;
   out.y = ['r', 'g', 'b'].map(ch => [Z.k.mu[ch], g[ch], Z.w.mu[ch]]);
   if (out.y.some(y => !(y[0] > 0 && y[1] > y[0] && y[2] > y[1]))){ flags.push('tarjeta_orden'); return out; }
   out.gam = out.y.map(y => [Math.log(y[1]/y[0])/Math.log(R.g/R.k), Math.log(y[2]/y[1])/Math.log(R.w/R.g)]);
-  // γ fuera de [0,3; 3]: una zona no está sobre su tarjeta o tiene reflejo (sesión del 5 dic.: γ negro–gris 0,08–0,15)
-  if (out.gam.some(g => g.some(v => !(v >= 0.3 && v <= 3)))){ flags.push('tarjeta_no_verificada'); return out; }
+  // γ gris–blanco fuera de [0,3; 3]: el círculo GRIS o BLANCO no está sobre su zona, o hay reflejo
+  if (out.gam.some(g => !(g[1] >= 0.3 && g[1] <= 3))){ flags.push('tarjeta_no_verificada'); return out; }
+  // El negro casi siempre tiene reflejo (6 dic.: γ negro–gris 0,3–0,5); ya no corrige, solo se avisa
+  if (out.gam.some(g => g[0] < 0.5)) flags.push('negro_con_reflejo');
   out.ok = true;
   return out;
 }
-// Reflectancia del canal c para el valor lineal v: tramo negro–gris o gris–blanco (extrapola fuera de ellos)
+// Reflectancia del canal c: potencia por gris y blanco. El negro no entra: un reflejo sobre él sesgaba el ITA
+// hasta −13° en simulación (6 dic.), frente a ≤ 2° (4,5° en piel muy oscura) usando solo gris y blanco.
 function toRho(card, c, v){
   if (!(v > 0)) return 0;
-  const yg = card.y[c][1], [g1, g2] = card.gam[c];
-  return cfg.cardRho.g * Math.pow(v/yg, 1/(v <= yg ? g1 : g2));
+  return cfg.cardRho.g * Math.pow(v/card.y[c][1], 1/card.gam[c][1]);
 }
 const fitStr = c => c && c.gam ? c.gam.map(v => v.map(x => x.toFixed(3)).join('/')).join(' ') : '';
 
@@ -1113,6 +1115,7 @@ $('#btn-accept').onclick = () => {
   const r = pending.result;
   if (purpose === 'session'){ acceptSession(r); return; }
   if (blockingFlags(r.flags).length) return;
+  if (cur.shots.some(s => s.ITA === r.ITA)){ alert('Esta foto es idéntica a una anterior: la cámara se congeló. Pulsa Repetir (si sigue igual, sal y vuelve a entrar).'); return; }
   if (r.flags.some(f => lvl(f) === 'bad') && !confirm('Esta foto tiene problemas de calidad. ¿Aceptarla de todas formas?')) return;
   cur.shots.push({
     ITA: r.ITA, L: r.L, a: r.a, b: r.b, ITA_uncorrected: r.ITA_uncorrected,
