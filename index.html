@@ -302,7 +302,7 @@ input[type=range]{width:100%}
 (() => {
 'use strict';
 
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.4.3';
 const K_REC = 'itaapp.records.v1';
 const K_SES = 'itaapp.sessions.v1';
 const K_CFG = 'itaapp.config.v1';
@@ -438,9 +438,9 @@ const FLAG_INFO = {
   tarjeta_oscura:       ['block','Tarjeta gris no detectada o muy oscura'],
   tarjeta_no_uniforme:  ['warn', 'Tarjeta gris con sombra o reflejo'],
   tarjeta_no_gris:      ['block','El círculo GRIS no está sobre la zona gris de la tarjeta'],
-  tarjeta_dudosa:       ['warn', 'Tarjeta al límite (tinte de color o cociente blanco/gris cerca de la tolerancia)'],
+  tarjeta_dudosa:       ['warn', 'Tarjeta al límite (tinte de color o cociente lejos de la referencia)'],
   tarjeta_orden:        ['block','Las zonas no están en orden blanco > gris > negro: revisa los tres círculos'],
-  tarjeta_no_verificada:['block','La tarjeta no coincide con la referencia registrada, o el círculo GRIS no está sobre la zona gris'],
+  tarjeta_no_verificada:['block','Algún círculo no está sobre su zona de la tarjeta, o hay reflejo o sombra (revisa los L* de cada zona)'],
   tarjeta_sin_referencia:['bad', 'Tarjeta sin referencia registrada: calibra la sesión con la tarjeta real'],
   piel_fuera_de_rango:  ['block','La piel corregida queda fuera de 0–100 % de reflectancia: la tarjeta no corresponde'],
   ita_sensible:         ['warn', 'ITA muy sensible (L* cerca de 50 y b* bajo): > 5° por unidad de error'],
@@ -517,13 +517,15 @@ function cardFit(ctx, W, H, m, flags){
   if (out.q < 2){ flags.push('tarjeta_no_verificada'); return out; }
   if (cfg.cardQref){
     out.ratioRel = out.q/cfg.cardQref - 1;
-    if (Math.abs(out.ratioRel) > cfg.cardTol){ flags.push('tarjeta_no_verificada'); return out; }
-    if (Math.abs(out.ratioRel) > cfg.cardTol/2) flags.push('tarjeta_dudosa');
+    // Con exposición automática q cambia con el encuadre (8,6 al calibrar, 10,2 con el brazo): solo avisa
+    if (Math.abs(out.ratioRel) > cfg.cardTol) flags.push('tarjeta_dudosa');
   } else flags.push('tarjeta_sin_referencia');
   const R = cfg.cardRho;
   out.y = ['r', 'g', 'b'].map(ch => [Z.k.mu[ch], g[ch], Z.w.mu[ch]]);
   if (out.y.some(y => !(y[0] > 0 && y[1] > y[0] && y[2] > y[1]))){ flags.push('tarjeta_orden'); return out; }
   out.gam = out.y.map(y => [Math.log(y[1]/y[0])/Math.log(R.g/R.k), Math.log(y[2]/y[1])/Math.log(R.w/R.g)]);
+  // γ fuera de [0,3; 3]: una zona no está sobre su tarjeta o tiene reflejo (sesión del 5 dic.: γ negro–gris 0,08–0,15)
+  if (out.gam.some(g => g.some(v => !(v >= 0.3 && v <= 3)))){ flags.push('tarjeta_no_verificada'); return out; }
   out.ok = true;
   return out;
 }
